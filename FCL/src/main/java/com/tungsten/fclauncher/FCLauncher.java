@@ -49,6 +49,11 @@ public class FCLauncher {
 
     private static int FCL_VERSION_CODE = -1;
 
+    /**
+     * 启动器进程的原始 PATH：环境变量会被 setenv 逐次改写，重复启动时不能直接读回
+     */
+    private static final String SYSTEM_PATH = Os.getenv("PATH");
+
     private static void log(FCLBridge bridge, String log) {
         bridge.getCallback().onLog(log + "\n");
     }
@@ -226,7 +231,7 @@ public class FCLauncher {
         envMap.put("DRIVER_LIB", DriverPlugin.getSelected().getLib());
         envMap.put("DRIVER_GPU", DriverPlugin.getSelected().getGpu());
         envMap.put("TMPDIR", config.getContext().getCacheDir().getAbsolutePath());
-        envMap.put("PATH", config.getJavaPath() + "/bin:" + Os.getenv("PATH"));
+        envMap.put("PATH", config.getJavaPath() + "/bin:" + (SYSTEM_PATH == null ? "" : SYSTEM_PATH));
         envMap.put("LD_LIBRARY_PATH", getLibraryPath(config.getContext(), config.getRenderer().getPath(), config.getLwjglVersion()));
         envMap.put("FORCE_VSYNC", "false");
         envMap.put("ALSOFT_DRIVERS", "opensl");
@@ -251,9 +256,13 @@ public class FCLauncher {
         envMap.put("DALVIK_APPLICATION", FCLBridge.jObjectToString(config.getContext().getApplicationContext()));
 
         FFmpegPlugin.discover(config.getContext());
-        if (FFmpegPlugin.isAvailable) {
-            envMap.put("PATH", FFmpegPlugin.libraryPath + ":" + envMap.get("PATH"));
-            envMap.put("LD_LIBRARY_PATH", FFmpegPlugin.libraryPath + ":" + envMap.get("LD_LIBRARY_PATH"));
+        if (FFmpegPlugin.isAvailable()) {
+            // 插件可执行文件是无 RUNPATH 的 libffmpeg.so，依赖库都在插件 native 目录内
+            envMap.put("LD_LIBRARY_PATH", FFmpegPlugin.getLibraryPath() + ":" + envMap.get("LD_LIBRARY_PATH"));
+            // 插件目录内没有标准命令名，PATH 需要指向 FFmpegPlugin 维护符号链接的命令目录
+            if (FFmpegPlugin.getBinPath() != null) {
+                envMap.put("PATH", FFmpegPlugin.getBinPath() + ":" + envMap.get("PATH"));
+            }
         }
         if (config.getUseVKDriverSystem()) {
             envMap.put("VULKAN_DRIVER_SYSTEM", "1");
@@ -445,7 +454,10 @@ public class FCLauncher {
                 // 内置版使用独立配置：不共用 /sdcard/MG，配置写在应用私有存储并经 MG_DIR_PATH 指向
                 Map<String, String> mgPrefs = RendererPlugin.builtinEnvPrefs(Renderer.ID_MOBILEGLUES);
                 File mgDir = new File(config.getContext().getFilesDir(), "mobileglues");
-                writeMobileGluesConfig(mgDir, mgPrefs);
+                // 整份落盘当前生效配置：用户未配置的项按启动器默认写入，避免 MG 回落到自身默认
+                // （enableExtTimerQuery=false、maxGlslCacheSize=0 等与启动器默认不一致）
+                writeMobileGluesConfig(mgDir,
+                        RendererPlugin.builtinEnvConfigMap(config.getContext(), Renderer.ID_MOBILEGLUES));
                 envMap.put("MG_DIR_PATH", mgDir.getAbsolutePath());
                 if (RendererPlugin.toggleEnabled(mgPrefs, "MG_COUNT_LAUNCH", true)) {
                     envMap.put("MG_COUNT_LAUNCH", "1");
@@ -485,9 +497,9 @@ public class FCLauncher {
     }
 
     /**
-     * 把内置 MobileGlues 的用户配置合并进 MG/config.json（键名与默认值对齐官方 MGConfig）。
-     * 只覆盖启动器里显式配置过的键；未配置的已知键与原生侧写入的未知键（如 hideMGEnvLevel）
-     * 保留原值交给 MG 自管（MG 上游调整默认值时不受启动器钉死）。内容无变化时不重写。
+     * 把内置 MobileGlues 的完整生效配置写入 MG/config.json（键名与默认值对齐官方 MGConfig）。
+     * 键值来自 RendererPlugin.builtinEnvConfigMap：用户配置优先、未配置的项回落启动器默认；
+     * 原生侧写入的未知键（如 hideMGEnvLevel）保留原值。内容无变化时不重写。
      */
     private static void writeMobileGluesConfig(File mgDir, Map<String, String> prefs) {
         if (prefs.isEmpty()) return;
