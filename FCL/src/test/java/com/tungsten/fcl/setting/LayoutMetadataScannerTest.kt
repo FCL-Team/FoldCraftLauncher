@@ -110,4 +110,24 @@ class LayoutMetadataScannerTest {
             file.delete()
         }
     }
+
+    @Test
+    fun missingTargetGroupAndExplicitNegativeControllerVersion() {
+        val file = File.createTempFile("controller", ".json")
+        try {
+            file.writeText(
+                "{\"id\":\"abc\",\"controllerVersion\":-3,\"viewGroups\":[" +
+                    "{\"id\":\"g1\",\"name\":\"G\",\"viewData\":{\"buttonList\":[{\"id\":\"b1\"}]}}]}"
+            )
+            // 目标组不存在：不截取按键数据
+            val meta = LayoutMetadataScanner.scan(file, "not_exist")
+            assertEquals("abc", meta.id)
+            assertEquals(1, meta.groups.size)
+            assertNull(meta.viewDataJson)
+            // 显式声明的负值按原值保留（未声明才是哨兵值）
+            assertEquals(-3, meta.controllerVersion)
+        } finally {
+            file.delete()
+        }
+    }
 }

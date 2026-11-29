@@ -278,7 +278,7 @@ public class Controller implements Cloneable, Observable {
             viewGroups.add(group);
         }
 
-        int controllerVersion = meta.controllerVersion < 0 ? Constants.CONTROLLER_VERSION : meta.controllerVersion;
+        int controllerVersion = meta.controllerVersion == Integer.MIN_VALUE ? Constants.CONTROLLER_VERSION : meta.controllerVersion;
         Controller controller = new Controller(meta.id, meta.name, meta.version, meta.versionCode, meta.author, meta.description, controllerVersion, FXCollections.observableArrayList(viewGroups));
         controller.setFile(file);
         return controller;
@@ -529,6 +529,8 @@ public class Controller implements Cloneable, Observable {
 
     public void upgrade() {
         this.controllerVersion.set(Constants.CONTROLLER_VERSION);
+        // 版本升级是用户确认过的持久化操作：列表不监听元素变化，须显式落盘
+        saveToDisk();
     }
 
     public static void showUpgradeDialog(String name, String id) {

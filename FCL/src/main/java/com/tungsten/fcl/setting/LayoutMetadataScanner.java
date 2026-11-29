@@ -49,8 +49,8 @@ final class LayoutMetadataScanner {
         String author = "";
         String description = "";
         int versionCode = 1;
-        /** 文件未声明时为 -1 */
-        int controllerVersion = -1;
+        /** 文件未声明时为 Integer.MIN_VALUE（区分显式声明的负值，后者按原值保留交由版本校验处理） */
+        int controllerVersion = Integer.MIN_VALUE;
         final List<GroupInfo> groups = new ArrayList<>();
         String buttonStylesJson;
         String directionStylesJson;
