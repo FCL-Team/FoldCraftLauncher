@@ -27,7 +27,8 @@ object UiScale {
 
     /** 档位在 [SCALES] 中的位置，未知值回退到 100% 档 */
     @JvmStatic
-    fun positionOf(scale: Int): Int = SCALES.indexOf(scale).coerceAtLeast(SCALES.indexOf(100))
+    fun positionOf(scale: Int): Int =
+        SCALES.indexOf(scale).takeIf { it >= 0 } ?: SCALES.indexOf(100)
 
     /** 按设置包装 context，覆盖 densityDpi；100% 时原样返回 */
     @JvmStatic
