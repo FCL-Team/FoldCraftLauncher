@@ -7,9 +7,9 @@ import com.google.gson.JsonParseException;
 import com.tungsten.fcl.control.data.ControlViewGroup;
 import com.tungsten.fcl.util.Constants;
 import com.tungsten.fclauncher.utils.FCLPath;
-import com.tungsten.fclcore.fakefx.beans.Observable;
 import com.tungsten.fclcore.fakefx.beans.property.ReadOnlyListProperty;
 import com.tungsten.fclcore.fakefx.beans.property.ReadOnlyListWrapper;
+import com.tungsten.fclcore.fakefx.collections.ListChangeListener;
 import com.tungsten.fclcore.fakefx.collections.ObservableList;
 import com.tungsten.fclcore.task.Schedulers;
 import com.tungsten.fclcore.util.Logging;
@@ -29,7 +29,13 @@ public class Controllers {
     private Controllers() {
     }
 
-    private static final ObservableList<Controller> controllers = observableArrayList(controller -> new Observable[]{controller});
+    /**
+     * 布局列表：不注册元素监听，失效只由增删元素触发。
+     * 元素（单个布局）的属性变化不触发任何保存，由各编辑路径显式调用
+     * {@link Controller#saveToDisk()}；否则加载/编辑任意布局都会把
+     * 其余未加载的布局完整解析后写盘。
+     */
+    private static final ObservableList<Controller> controllers = observableArrayList();
     private static final ReadOnlyListWrapper<Controller> controllersWrapper = new ReadOnlyListWrapper<>(controllers);
     public static Controller DEFAULT_CONTROLLER;
 
@@ -73,12 +79,25 @@ public class Controllers {
         return initialized;
     }
 
-    private static void updateControllerStorages() {
+    /**
+     * 列表增删时的持久化：新增布局只保存自身，删除布局靠孤儿清理改名 .bak。
+     * 初始化完成前的增删不落盘（磁盘扫描结果与列表一致，无须回写）。
+     */
+    private static void onControllersChanged(ListChangeListener.Change<? extends Controller> change) {
         // don't update the underlying storage before data loading is completed
         // otherwise it might cause data loss
         if (!initialized)
             return;
-        // update storage
+        while (change.next()) {
+            if (change.wasAdded()) {
+                change.getAddedSubList().forEach(Controller::saveToDisk);
+            }
+        }
+        cleanupOrphanControllers();
+    }
+
+    /** 磁盘上不在内存列表的布局 json 改名 .bak 保留（直接删除会永久丢失用户布局） */
+    private static void cleanupOrphanControllers() {
         File[] files = new File(FCLPath.CONTROLLER_DIR).listFiles();
         if (files != null) {
             List<String> fileNames = controllers.stream().map(Controller::getFileName).collect(Collectors.toList());
@@ -91,13 +110,10 @@ public class Controllers {
                 }
             }
         }
-        for (Controller controller : controllers) {
-            controller.saveToDisk();
-        }
     }
 
     static {
-        controllers.addListener(onInvalidating(Controllers::updateControllerStorages));
+        controllers.addListener(Controllers::onControllersChanged);
         controllers.addListener(onInvalidating(Controllers::checkControllers));
     }
 
