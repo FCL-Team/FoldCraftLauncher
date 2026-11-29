@@ -1071,6 +1071,8 @@
     <string name="settings_launcher_mod_cache_cleared">模组缓存已清除</string>
     <string name="settings_launcher_language">语言</string>
     <string name="settings_launcher_language_desc">切换启动器界面语言，部分语言需重启生效</string>
+    <string name="settings_launcher_ui_scale">UI 缩放</string>
+    <string name="settings_launcher_ui_scale_desc">放大或缩小启动器与游戏内界面</string>
     <string name="settings_launcher_language_system">跟随系统语言</string>
     <string name="settings_launcher_launcher_log_export">导出启动器日志</string>
     <string name="settings_launcher_launcher_log_export_failed">无法导出日志</string>

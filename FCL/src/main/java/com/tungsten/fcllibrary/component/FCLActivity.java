@@ -25,6 +25,7 @@ import com.tungsten.fclauncher.utils.FCLPath;
 import com.tungsten.fcllibrary.browser.FileBrowserLauncher;
 import com.tungsten.fcllibrary.component.theme.ThemeEngine;
 import com.tungsten.fcllibrary.util.LocaleUtils;
+import com.tungsten.fcllibrary.util.UiScale;
 
 import java.util.List;
 import java.util.Map;
@@ -100,7 +101,7 @@ public class FCLActivity extends AppCompatActivity {
 
     @Override
     protected void attachBaseContext(Context base) {
-        super.attachBaseContext(LocaleUtils.setLanguage(base));
+        super.attachBaseContext(UiScale.wrap(LocaleUtils.setLanguage(base)));
     }
 
     @Override
