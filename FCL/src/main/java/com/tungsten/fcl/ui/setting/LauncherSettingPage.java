@@ -44,6 +44,7 @@ import com.tungsten.fcllibrary.component.theme.ThemeData;
 import com.tungsten.fcllibrary.component.theme.ThemeEngine;
 import com.tungsten.fcllibrary.component.ui.FCLPage;
 import com.tungsten.fcllibrary.util.LocaleUtils;
+import com.tungsten.fcllibrary.util.UiScale;
 
 import java.io.File;
 import java.io.IOException;
@@ -443,6 +444,13 @@ public class LauncherSettingPage extends FCLPage implements LauncherSettingAdapt
                 if (position == LocaleUtils.getLanguage(getContext())) return;
                 LocaleUtils.changeLanguage(getContext(), position);
                 // 立即生效：重建 Activity 重新走 attachBaseContext 应用新语言
+                getActivity().recreate();
+                break;
+            case SPINNER_UI_SCALE:
+                int uiScale = UiScale.SCALES[position];
+                if (uiScale == UiScale.getScale(getContext())) return;
+                UiScale.setScale(getContext(), uiScale);
+                // 立即生效：重建 Activity 重新走 attachBaseContext 应用新缩放
                 getActivity().recreate();
                 break;
             case SPINNER_THEME_MODE:
