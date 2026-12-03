@@ -2,6 +2,7 @@ package com.tungsten.fcl.setting
 
 import com.tungsten.fcl.FCLApp
 import com.tungsten.fcl.R
+import com.tungsten.fcl.util.StartupTimer
 import com.tungsten.fcl.util.WeakListenerHolder
 import com.tungsten.fclauncher.utils.FCLPath
 import com.tungsten.fclcore.event.EventBus
@@ -113,6 +114,7 @@ object Profiles {
     fun init() {
         if (initialized) return
 
+        StartupTimer.mark("Profiles.init.begin")
         val names = HashSet<String>()
         ConfigHolder.config().configurations.forEach { (name, profile) ->
             if (!names.add(name)) return@forEach
@@ -121,23 +123,30 @@ object Profiles {
             profiles.add(profile)
         }
         checkProfiles()
+        StartupTimer.mark("Profiles.init.configs ${profiles.size} profiles")
 
         initialized = true
         val profile =
             profiles.find { it.name == ConfigHolder.config().selectedProfile } ?: profiles[0]
-        profile.repository.refreshVersions()
+        // 选中版本绑定与 versionsRefreshed tick 由刷新事件驱动：先注册监听再触发后台加载，
+        // 避免启动阶段等待版本列表解析完成
         setSelectedProfileInternal(profile)
         holder.add(
             EventBus.EVENT_BUS.channel(RefreshedVersionsEvent::class.java)
                 .registerWeak { event ->
                     val profile = _selectedProfile.value ?: return@registerWeak
                     if (profile.repository === event!!.getSource()) {
+                        StartupTimer.mark(
+                            "Profiles.versionsLoaded ${profile.repository.versionCount} versions"
+                        )
                         bindSelectedVersion(profile)
                         _versionsRefreshed.value += 1
                     }
                 }
         )
         isFirstRefresh = false
+        profile.repository.refreshVersionsAsync().start()
+        StartupTimer.mark("Profiles.init.end (versions load requested)")
     }
 
     /** 设置选中 Profile（统一走校验、保存与版本绑定逻辑，同步通知监听者） */

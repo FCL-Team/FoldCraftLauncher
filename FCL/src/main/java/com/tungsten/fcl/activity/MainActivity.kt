@@ -72,6 +72,7 @@ import com.tungsten.fcl.ui.version.VersionListViewModel
 import com.tungsten.fcl.ui.version.Versions
 import com.tungsten.fcl.upgrade.UpdateChecker
 import com.tungsten.fcl.util.LegalAgreement
+import com.tungsten.fcl.util.StartupTimer
 import com.tungsten.fclauncher.utils.FCLPath
 import com.tungsten.fclcore.auth.Account
 import com.tungsten.fclcore.auth.authlibinjector.AuthlibInjectorAccount
@@ -97,6 +98,7 @@ import com.tungsten.fcllibrary.component.view.FCLMenuView.OnSelectListener
 import com.tungsten.fcllibrary.util.ConvertUtils
 import com.tungsten.fcllibrary.util.shareLogFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -153,6 +155,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
     private var pendingOpenDownload = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        StartupTimer.mark("Main.onCreate.begin")
         super.onCreate(savedInstanceState)
         modpackHandled = savedInstanceState?.getBoolean("modpack_handled") ?: false
         instance = WeakReference(this)
@@ -161,6 +164,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
         setContentView(binding.root)
         swapMenus = sharedPreferences.getBoolean("swapMenus", false)
         applyMenuPosition()
+        StartupTimer.mark("Main.onCreate.content")
         // 协议版本更新后，进程被回收再由系统直接恢复主界面时不会经过启动页：回到启动页重新确认
         if (!LegalAgreement.isAccepted(this)) {
             startActivity(Intent(this, SplashActivity::class.java))
@@ -211,6 +215,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
 
         binding.apply {
             uiLayout.post {
+                StartupTimer.mark("Main.post.begin")
                 ThemeEngine.getInstance().registerEvent(leftMenu) {
                     updateLeftMenuBackground()
                 }
@@ -278,6 +283,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
                     }
                 }
                 uiManager.init()
+                StartupTimer.mark("Main.post.uiManager")
                 // 滑动切换页面时同步左侧菜单高亮与标题（复用 setSelected 触发 onSelect 的机制）
                 uiManager.pageSelectedListener = { position ->
                     when (position) {
@@ -372,7 +378,9 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
                 }
                 setupAccountDisplay()
                 setupVersionDisplay()
+                StartupTimer.mark("Main.post.version")
                 playAnim()
+                StartupTimer.mark("Main.post.end")
                 // 引导在入场动画播完后弹出；动画时长随 animationSpeed 缩放，最末组延迟 700ms。
                 // 顺序按视觉动线：右侧（账户/版本卡片/启动）→ 左侧菜单自上而下；
                 // account 步骤仅在没有账户时展示（添加过账户的用户无需引导）
@@ -486,6 +494,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
         handleNotificationIntent(intent)
         applyPendingOpenDownload()
         setupLiveBackground()
+        StartupTimer.mark("Main.onCreate.end")
     }
 
     /** 通知点击进入启动器时，切换到下载页并展开面板 */
@@ -591,6 +600,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
 
     override fun onResume() {
         super.onResume()
+        StartupTimer.mark("Main.onResume")
         _uiManager?.onResume()
         if (shouldPlayVideo() && !binding.videoView.isPlaying) {
             binding.videoView.seekTo(videoPosition)
@@ -939,6 +949,12 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
      * 控制器未初始化时提示并晃动启动按钮
      */
     private fun launchVersion(versionId: String?) {
+        val selectedProfile = Profiles.getSelectedProfile()
+        // 版本仓库仍在后台加载：此时无法校验版本，提示后中止
+        if (!selectedProfile.repository.isLoaded) {
+            binding.title.setTextWithAnim(getString(R.string.version_loading))
+            return
+        }
         if (!Controllers.isInitialized()) {
             binding.title.setTextWithAnim(getString(R.string.message_loading_controllers))
             AnimUtil.playTranslationX(binding.start, 700, 0f, 50f, -50f, 50f, -50f, 0f)
@@ -946,7 +962,6 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
             return
         }
         QuarkPromo.interceptLaunch(this) {
-            val selectedProfile = Profiles.getSelectedProfile()
             DriverPlugin.selected = runCatching {
                 DriverPlugin.driverList.find {
                     it.driver == selectedProfile.getVersionSetting(versionId).driver
@@ -1142,9 +1157,12 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
     }
 
     private fun loadVersion(version: String?) {
+        profile = Profiles.getSelectedProfile()
+        StartupTimer.mark("Main.loadVersion.begin ${version ?: "null"}")
         isVersionLoading = true
         binding.versionProgress.visibility = View.VISIBLE
-        profile = Profiles.getSelectedProfile()
+        // 版本仓库尚未加载完成（启动后后台加载中）：保持进度态，加载完成由 versionsRefreshed 重入
+        if (!profile.repository.isLoaded) return
         if (version != null && profile.repository.hasVersion(version)) {
             lifecycleScope.launch(Dispatchers.IO) {
                 var game: String? = null
@@ -1191,6 +1209,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
                     binding.versionHint.text = libraries
                     binding.versionHint.isVisible = true
                     binding.icon.setImageDrawable(drawable)
+                    StartupTimer.mark("Main.loadVersion.end $version")
                 }
             }
         } else {
@@ -1203,11 +1222,11 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
     }
 
     private fun setupVersionDisplay() {
-        // 选中版本变化时刷新主界面版本显示（Repository 单例 StateFlow，随 Activity 生命周期取消）
+        // 选中版本变化或版本仓库刷新完成时刷新主界面版本显示（Repository 单例 StateFlow，随 Activity 生命周期取消）：
+        // 启动阶段版本在后台加载，加载完成前保持进度态，完成后由 versionsRefreshed tick 重载
         lifecycleScope.launch {
-            Profiles.selectedVersion.collect { s ->
-                loadVersion(s)
-            }
+            combine(Profiles.selectedVersion, Profiles.versionsRefreshed) { version, _ -> version }
+                .collect { loadVersion(it) }
         }
         // 预创建版本列表 VM（selectedProfile/tick 驱动，自动加载并随版本刷新重算），
         // 主界面快速切换弹窗与版本列表页共享同一份状态

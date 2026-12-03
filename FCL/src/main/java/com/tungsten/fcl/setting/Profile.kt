@@ -22,6 +22,7 @@ import com.tungsten.fclcore.game.Version
 import com.tungsten.fclcore.util.ToStringBuilder
 import java.io.File
 import java.lang.reflect.Type
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 游戏目录配置。使用普通类型字段，不再依赖 fakefx property；
@@ -39,10 +40,14 @@ class Profile {
             onChanged?.invoke()
         }
 
-    /** 游戏目录（变化时切换仓库目录） */
-    var gameDir: File = File("")
+    /**
+     * 游戏目录：以仓库目录为唯一数据源。改为其他目录时切换仓库并重新加载版本；
+     * 构造阶段目录已由 [FCLGameRepository] 承载，不再触发版本加载。
+     */
+    var gameDir: File
+        get() = repository.baseDirectory
         set(value) {
-            field = value
+            if (repository.baseDirectory == value) return
             repository.changeDirectory(value)
             onChanged?.invoke()
         }
@@ -67,7 +72,8 @@ class Profile {
     /** 字段变化回调（由 Profiles 设置，用于触发配置保存） */
     var onChanged: (() -> Unit)? = null
 
-    private val selectedVersionListeners = mutableListOf<Runnable>()
+    /** 选中版本监听者：版本刷新事件会在后台线程绑定监听，主线程同时可能通知，故用并发安全的列表 */
+    private val selectedVersionListeners = CopyOnWriteArrayList<Runnable>()
 
     /** 选中版本的设置（Java 侧访问 getVersionSetting()） */
     val versionSetting: VersionSetting
@@ -108,9 +114,7 @@ class Profile {
         selectedVersion: String?
     ) {
         this.name = name
-        //必须放在gameDir前
         this.repository = FCLGameRepository(this, gameDir)
-        this.gameDir = gameDir
         this.globalVersionSetting = globalVersionSetting ?: VersionSetting()
         this.globalVersionSetting.addOnChangeListener { onChanged?.invoke() }
         this.selectedVersion = selectedVersion

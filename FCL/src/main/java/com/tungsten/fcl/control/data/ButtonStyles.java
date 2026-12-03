@@ -20,6 +20,7 @@ import com.tungsten.fclcore.util.io.FileUtils;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.logging.Level;
 
 public class ButtonStyles {
@@ -45,6 +46,9 @@ public class ButtonStyles {
      */
     private static boolean initialized = false;
 
+    /** 批量应用样式期间抑制逐次落盘，由批量入口在结束后统一保存一次 */
+    private static volatile boolean batchUpdating = false;
+
     public static boolean isInitialized() {
         return initialized;
     }
@@ -52,7 +56,7 @@ public class ButtonStyles {
     private static void updateStylesStorages() {
         // don't update the underlying storage before data loading is completed
         // otherwise it might cause data loss
-        if (!initialized)
+        if (!initialized || batchUpdating)
             return;
         // update storage
         saveStyles();
@@ -133,6 +137,36 @@ public class ButtonStyles {
             }
         }
         styles.add(index, style);
+    }
+
+    /**
+     * 批量添加/更新样式：逐条应用期间不落盘，结束后统一保存一次。
+     */
+    public static void addStyles(List<ControlButtonStyle> newStyles) {
+        if (!initialized || newStyles == null || newStyles.isEmpty())
+            return;
+        batchUpdating = true;
+        try {
+            for (ControlButtonStyle style : newStyles) {
+                addStyleInternal(style);
+            }
+        } finally {
+            batchUpdating = false;
+        }
+        saveStyles();
+    }
+
+    /** 添加或就地更新样式，不触发落盘 */
+    private static void addStyleInternal(ControlButtonStyle style) {
+        if (style == null)
+            return;
+        for (ControlButtonStyle buttonStyle : getStyles()) {
+            if (buttonStyle.getName().equals(style.getName())) {
+                buttonStyle.setAll(style);
+                return;
+            }
+        }
+        styles.add(style);
     }
 
     public static void removeStyles(ControlButtonStyle style) {

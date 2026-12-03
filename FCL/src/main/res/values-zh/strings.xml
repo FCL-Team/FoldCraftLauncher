@@ -1267,6 +1267,7 @@
     <string name="version_game_snapshots">测试版</string>
     <string name="version_empty_launch">没有版本，请先安装一个版本。</string>
     <string name="version_launch">启动游戏</string>
+    <string name="version_loading">正在加载游戏版本，请等待...</string>
     <string name="version_no_version">没有版本</string>
     <string name="version_pin">置顶</string>
     <string name="version_unpin">取消置顶</string>
