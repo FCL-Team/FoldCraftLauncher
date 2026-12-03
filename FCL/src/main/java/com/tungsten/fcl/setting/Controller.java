@@ -28,6 +28,7 @@ import com.tungsten.fcl.control.data.ControlDirectionStyle;
 import com.tungsten.fcl.control.data.ControlViewGroup;
 import com.tungsten.fcl.control.data.DirectionStyles;
 import com.tungsten.fcl.util.Constants;
+import com.tungsten.fcl.util.StartupTimer;
 import com.tungsten.fclauncher.utils.FCLPath;
 import com.tungsten.fclcore.fakefx.beans.InvalidationListener;
 import com.tungsten.fclcore.fakefx.beans.Observable;
@@ -255,20 +256,24 @@ public class Controller implements Cloneable, Observable {
 
     private static Controller parseLightweight0(File file) throws IOException {
         LayoutMetadataScanner.Metadata meta = LayoutMetadataScanner.scan(file, null);
+        StartupTimer.mark("Controller.scan.end " + file.getName()
+                + " groups=" + meta.groups.size()
+                + " btnStyles=" + (meta.buttonStylesJson == null ? 0 : meta.buttonStylesJson.length())
+                + " dirStyles=" + (meta.directionStylesJson == null ? 0 : meta.directionStylesJson.length()));
         if (meta.id == null) {
             throw new JsonParseException("Controller id is missing!");
         }
 
         ButtonStyles.init();
         DirectionStyles.init();
+        StartupTimer.mark("Controller.stylesInit.end " + file.getName());
         if (meta.buttonStylesJson != null) {
-            List<ControlButtonStyle> styles = fromJsonStyleList(JsonParser.parseString(meta.buttonStylesJson));
-            if (styles != null) styles.forEach(ButtonStyles::addStyle);
+            ButtonStyles.addStyles(fromJsonStyleList(JsonParser.parseString(meta.buttonStylesJson)));
         }
         if (meta.directionStylesJson != null) {
-            List<ControlDirectionStyle> styles = fromJsonDirectionStyleList(JsonParser.parseString(meta.directionStylesJson));
-            if (styles != null) styles.forEach(DirectionStyles::addStyle);
+            DirectionStyles.addStyles(fromJsonDirectionStyleList(JsonParser.parseString(meta.directionStylesJson)));
         }
+        StartupTimer.mark("Controller.stylesParse.end " + file.getName());
 
         List<ControlViewGroup> viewGroups = new ArrayList<>(meta.groups.size());
         for (LayoutMetadataScanner.GroupInfo info : meta.groups) {

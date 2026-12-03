@@ -21,6 +21,7 @@ import static com.tungsten.fclcore.util.Logging.LOG;
 
 import com.google.gson.JsonParseException;
 import com.tungsten.fclauncher.utils.FCLPath;
+import com.tungsten.fcl.util.StartupTimer;
 import com.tungsten.fclcore.util.InvocationDispatcher;
 import com.tungsten.fclcore.util.Lang;
 import com.tungsten.fclcore.util.io.FileUtils;
@@ -60,10 +61,13 @@ public final class ConfigHolder {
             return;
         }
 
+        StartupTimer.mark("ConfigHolder.begin");
         configInstance = loadConfig();
+        StartupTimer.mark("ConfigHolder.loadConfig");
         configInstance.addListener(source -> markConfigDirty());
 
         Settings.init();
+        StartupTimer.mark("ConfigHolder.settings");
 
         if (newlyCreated) {
             saveConfigSync();

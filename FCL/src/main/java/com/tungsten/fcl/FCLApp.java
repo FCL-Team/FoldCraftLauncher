@@ -9,6 +9,8 @@ import android.os.StrictMode;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.tungsten.fcl.util.StartupTimer;
+
 import org.jetbrains.annotations.NotNull;
 
 import java.lang.ref.WeakReference;
@@ -26,6 +28,7 @@ public class FCLApp extends Application implements Application.ActivityLifecycle
 
     @Override
     public void onCreate() {
+        StartupTimer.mark("FCLApp.onCreate");
         // enabledStrictMode();
         super.onCreate();
         this.registerActivityLifecycleCallbacks(this);

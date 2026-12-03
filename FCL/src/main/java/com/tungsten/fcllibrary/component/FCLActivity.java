@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat;
 
 import com.mio.util.DisplayUtil;
 import com.tungsten.fclauncher.utils.FCLPath;
+import com.tungsten.fcl.util.StartupTimer;
 import com.tungsten.fcllibrary.browser.FileBrowserLauncher;
 import com.tungsten.fcllibrary.component.theme.ThemeEngine;
 import com.tungsten.fcllibrary.util.LocaleUtils;
@@ -40,9 +41,12 @@ public class FCLActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        StartupTimer.mark("FCLActivity.onCreate " + getClass().getSimpleName());
         ThemeEngine.getInstance().setupThemeEngine(this);
+        StartupTimer.mark("FCLActivity.theme " + getClass().getSimpleName());
         ThemeEngine.getInstance().applyFullscreen(getWindow(), ThemeEngine.getInstance().getTheme().isFullscreen());
         super.onCreate(savedInstanceState);
+        StartupTimer.mark("FCLActivity.super " + getClass().getSimpleName());
         applySavedNightMode();
         DisplayUtil.updateWindowSize(this);
         boolean hasPermission;
@@ -53,6 +57,7 @@ public class FCLActivity extends AppCompatActivity {
         }
         if (hasPermission) {
             FCLPath.loadPaths(this);
+            StartupTimer.mark("FCLActivity.loadPaths " + getClass().getSimpleName());
         }
         fileLauncher = new FileBrowserLauncher(this);
         permissionLauncher = registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), new ActivityResultCallback<Map<String, Boolean>>() {
@@ -95,6 +100,7 @@ public class FCLActivity extends AppCompatActivity {
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
+            StartupTimer.mark("FCLActivity.focus " + getClass().getSimpleName());
             ThemeEngine.getInstance().applyFullscreen(getWindow(), ThemeEngine.getInstance().getTheme().isFullscreen());
         }
     }
@@ -117,6 +123,7 @@ public class FCLActivity extends AppCompatActivity {
     @Override
     protected void onPostResume() {
         super.onPostResume();
+        StartupTimer.mark("FCLActivity.postResume " + getClass().getSimpleName());
         ThemeEngine.getInstance().applyFullscreen(getWindow(), ThemeEngine.getInstance().getTheme().isFullscreen());
     }
 }

@@ -30,6 +30,7 @@ import com.tungsten.fcl.setting.ConfigHolder
 import com.tungsten.fcl.setting.Controllers
 import com.tungsten.fcl.util.LegalAgreement
 import com.tungsten.fcl.util.RuntimeUtils
+import com.tungsten.fcl.util.StartupTimer
 import com.tungsten.fclauncher.utils.FCLPath
 import com.tungsten.fclcore.util.Logging
 import com.tungsten.fclcore.util.io.FileUtils
@@ -62,6 +63,7 @@ class SplashActivity : FCLActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StartupTimer.mark("Splash.onCreate.begin")
         installSplashScreen()
         binding = ActivitySplashBinding.inflate(layoutInflater)
         sharedPreferences = getSharedPreferences("launcher", MODE_PRIVATE)
@@ -69,6 +71,7 @@ class SplashActivity : FCLActivity() {
         ImageUtil.loadInto(
             binding.background, ThemeEngine.getInstance().getTheme().getBackground(this)
         )
+        StartupTimer.mark("Splash.onCreate.content")
         // 启动流程第一步：确认用户协议与隐私政策。同意前不申请权限、不联网
         if (LegalAgreement.isAccepted(this)) {
             showStorageNotice()
@@ -123,11 +126,14 @@ class SplashActivity : FCLActivity() {
     }
 
     private fun init() {
+        StartupTimer.mark("Splash.init.begin")
         lifecycleScope.launch {
             async(Dispatchers.IO) {
                 FCLPath.loadPaths(this@SplashActivity)
                 Logging.start(Paths.get(FCLPath.LOG_DIR))
+                StartupTimer.mark("Splash.init.paths+log")
                 initState()
+                StartupTimer.mark("Splash.init.runtimeState")
             }.await()
             if (lwjgl && cacio && cacio17 && java8 && java17 && java21 && java25 && jna) {
                 enterLauncher()
@@ -149,12 +155,17 @@ class SplashActivity : FCLActivity() {
     fun enterLauncher() {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
+                StartupTimer.mark("Splash.enter.begin")
                 RendererManager.init(this@SplashActivity)
+                StartupTimer.mark("Splash.enter.renderer")
                 JavaManager.init()
+                StartupTimer.mark("Splash.enter.java")
                 Controllers.init()
+                StartupTimer.mark("Splash.enter.controllers")
                 runCatching { ConfigHolder.init() }.exceptionOrNull()?.let {
                     Logging.LOG.log(Level.WARNING, it.message)
                 }
+                StartupTimer.mark("Splash.enter.config")
                 if (System.currentTimeMillis() - sharedPreferences.getLong(
                         "clear_cache", 0L
                     ) >= 3 * 1000 * 60 * 60 * 24
@@ -164,7 +175,9 @@ class SplashActivity : FCLActivity() {
                         putLong("clear_cache", System.currentTimeMillis())
                     }
                 }
+                StartupTimer.mark("Splash.enter.cache")
             }
+            StartupTimer.mark("Splash.startMain")
             startActivity(
                 handleModpack(Intent(this@SplashActivity, MainActivity::class.java)),
                 ActivityOptionsCompat.makeCustomAnimation(this@SplashActivity, 0, 0).toBundle()

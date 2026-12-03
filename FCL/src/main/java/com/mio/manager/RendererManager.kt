@@ -6,6 +6,7 @@ import com.mio.plugin.DriverPlugin
 import com.mio.plugin.RendererPlugin
 import com.tungsten.fcl.FCLApp
 import com.tungsten.fcl.R
+import com.tungsten.fcl.util.StartupTimer
 
 object RendererManager {
     lateinit var RENDERER_GL4ES: Renderer
@@ -98,8 +99,10 @@ object RendererManager {
         )
 
         RendererPlugin.init(context)
+        StartupTimer.mark("RendererManager.rendererPlugin")
         addRenderer()
         DriverPlugin.init(context)
+        StartupTimer.mark("RendererManager.driverPlugin")
     }
 
     private fun addRenderer() {
