@@ -95,6 +95,9 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
     private int lastLetterboxWidth = -1;
     private int lastLetterboxHeight = -1;
 
+    /** SDL 窗口焦点状态，仅在变化时转发 */
+    private boolean sdlWindowFocused = true;
+
     public static void setFCLBridge(FCLBridge fclBridge, MenuType menuType) {
         JVMActivity.fclBridge = fclBridge;
         JVMActivity.menuType = menuType;
@@ -397,6 +400,7 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
         }
         CallbackBridge.nativeSetWindowAttrib(LwjglGlfwKeycode.GLFW_FOCUSED, 0);
         CallbackBridge.nativeSetWindowAttrib(LwjglGlfwKeycode.GLFW_HOVERED, 0);
+        setSdlWindowFocus(false);
         super.onPause();
     }
 
@@ -407,6 +411,7 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
         }
         CallbackBridge.nativeSetWindowAttrib(LwjglGlfwKeycode.GLFW_FOCUSED, 1);
         CallbackBridge.nativeSetWindowAttrib(LwjglGlfwKeycode.GLFW_HOVERED, 1);
+        setSdlWindowFocus(true);
         super.onResume();
     }
 
@@ -507,7 +512,11 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         CallbackBridge.nativeSetWindowAttrib(LwjglGlfwKeycode.GLFW_FOCUSED, hasFocus ? 1 : 0);
-        notifySdlWindowFocus(hasFocus);
+        // 启动器自身的弹窗（快捷输入、发送键值等）会短暂抢走窗口焦点，游戏此时仍在运行，
+        // 不能转发失焦，否则游戏的“失去焦点时暂停”会弹出暂停菜单；真正的失焦跟随 onPause 转发
+        if (hasFocus) {
+            setSdlWindowFocus(true);
+        }
         if (menu == null || menuType != MenuType.GAME) {
             return;
         }
@@ -526,13 +535,20 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
      * 并把失焦状态反馈给 LWJGL 2 兼容层的 Display.isActive()，
      * 参考 Window 的焦点处理
      * （https://github.com/CleanroomMC/Cleanroom/blob/0.7.14-alpha/module/cleanroom/src/main/java/com/cleanroommc/client/sdl/Window.java）
+     *
+     * 焦点跟随活动的前后台状态而非窗口焦点：窗口失焦可能来自启动器弹窗，
+     * 此时游戏仍在运行，转发失焦会触发游戏的“失去焦点时暂停”
      */
-    private void notifySdlWindowFocus(boolean hasFocus) {
+    private void setSdlWindowFocus(boolean focused) {
+        if (sdlWindowFocused == focused) {
+            return;
+        }
+        sdlWindowFocused = focused;
         if (!SdlBridge.getSdlEnabled()) {
             return;
         }
         try {
-            SDLActivity.nativeFocusChanged(hasFocus);
+            SDLActivity.nativeFocusChanged(focused);
         } catch (Throwable throwable) {
             Logging.LOG.log(Level.WARNING, "Failed to forward window focus to SDL", throwable);
         }

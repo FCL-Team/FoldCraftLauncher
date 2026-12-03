@@ -26,6 +26,7 @@ import com.tungsten.fcllibrary.component.view.FCLImageButton
 import com.tungsten.fcllibrary.component.view.FCLSpinner
 import com.tungsten.fcllibrary.component.view.FCLTextView
 import com.tungsten.fcllibrary.util.LocaleUtils
+import com.tungsten.fcllibrary.util.UiScale
 
 /** 启动器设置行操作标签：按钮 / 开关 / Spinner / SeekBar / 勾选框按此分发 */
 enum class LauncherSettingTag {
@@ -67,6 +68,7 @@ enum class LauncherSettingTag {
 
     // Spinner 行
     SPINNER_LANGUAGE,
+    SPINNER_UI_SCALE,
     SPINNER_THEME_MODE,
     SPINNER_VERSION_LIST_SOURCE,
     SPINNER_FILE_DOWNLOAD_SOURCE,
@@ -141,11 +143,17 @@ class LauncherSettingAdapter(
             context.getString(R.string.settings_launcher_theme_mode_light),
             context.getString(R.string.settings_launcher_theme_mode_dark)
         )
+        val uiScaleList = UiScale.SCALES.map { "$it%" }
         return listOf(
             Row.SpinnerRow(
                 R.string.settings_launcher_language, languageList,
                 LocaleUtils.getLanguage(context), LauncherSettingTag.SPINNER_LANGUAGE,
                 R.string.settings_launcher_language_desc,
+            ),
+            Row.SpinnerRow(
+                R.string.settings_launcher_ui_scale, uiScaleList,
+                UiScale.positionOf(UiScale.getScale(context)), LauncherSettingTag.SPINNER_UI_SCALE,
+                R.string.settings_launcher_ui_scale_desc,
             ),
             Row.ButtonRow(
                 R.string.settings_launcher_upgrade,

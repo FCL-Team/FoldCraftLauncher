@@ -1,20 +1,20 @@
 [
   {
     "type": "release",
-    "versionCode": 1349,
-    "versionName": "1.3.4.9",
-    "date": "2026.11.27",
+    "versionCode": 1350,
+    "versionName": "1.3.5.0",
+    "date": "2026.12.02",
     "description": [
       {
         "lang": "en",
-        "text": "(Translated from Chinese by AI)\n1. Added new built-in Java runtimes: 1.8.0_482, 17.0.21.1, 21.0.13.1 and 25.0.5.1, which are re-unpacked on the next launch\n2. Fixed the FFmpeg plugin not being exposed under standard command names: ffmpeg / ffprobe can now be called through PATH inside the game, so mods that probe for them (such as Frameback) work again (#2039)\n3. Fixed some built-in MobileGlues options falling back to MG's own defaults; options not configured in the launcher are now written with the launcher defaults\n4. Fixed abnormal CPU usage with the frame limiter enabled: the frame limiter wait no longer busy-waits but sleeps with an adaptive spin, so high frame rates still hold the cap (#2036)\n5. Optimized the game window to use opaque composition, reducing GPU composition overhead at high frame rates\n6. Fixed the mod count in the version list not matching the actual mods; only jar / zip / litemod files are counted now (#2034)\n7. Fixed the top of the head being clipped during the jumping hands-up animation in the skin preview"
+        "text": "(Translated from Chinese by AI)\n1. Added a new UI Scale option in launcher settings with six levels (75% / 100% / 125% / 150% / 175% / 200%); it overrides densityDpi to scale the launcher and in-game UI proportionally, applies immediately after switching, and leaves the display untouched at the default 100% (#2041)\n2. Optimized control layout loading and startup scanning: the new LayoutMetadataScanner scans layout files byte by byte and skips key data, so startup and list loading no longer get slower as layouts grow more complex (#2031)\n3. Optimized layout editing to save explicitly on demand, so loading or editing one layout no longer parses every other layout in the list and writes them all back to disk (#2031)\n4. Fixed opening launcher dialogs such as quick input or send key triggering the in-game pause: SDL focus now follows the activity's foreground state instead of window focus, so a dialog briefly stealing focus no longer forwards a focus loss (#2051)\n5. Fixed screenshots being stretched and cropped on the controller download page: each list item now uses an aspect-preserving layout, and Glide decoding is capped at 1280 with explicit downsampling (#2044)"
       },
       {
         "lang": "zh_CN",
-        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.新增：内置 Java 运行环境更新至 1.8.0_482、17.0.21.1、21.0.13.1、25.0.5.1，下次启动自动重新解压\n2.修复 FFmpeg 插件未以标准命令名暴露的问题：游戏内可通过 PATH 直接调用 ffmpeg / ffprobe，依赖其探测的模组（如 Frameback）恢复可用 (#2039)\n3.修复内置 MobileGlues 的部分配置回落到 MG 自身默认值的问题，启动器里未配置过的选项也按启动器默认整份落盘\n4.修复开启限帧时的 CPU 异常占用：限帧等待不再忙等，改为休眠加自适应自旋，高帧率下仍能贴住上限 (#2036)\n5.优化游戏窗口改为不透明合成，降低高帧率下的 GPU 合成开销\n6.修复版本列表中的模组数量与实际不一致的问题，现在只统计 jar / zip / litemod 文件 (#2034)\n7.修复皮肤预览中「举手蹦跳」动画跳跃时头顶被裁切的问题"
+        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.新增：启动器设置新增「UI 缩放」，提供 75% / 100% / 125% / 150% / 175% / 200% 六档，按档位覆盖 densityDpi 等比缩放启动器与游戏内界面，切换后立即生效，默认 100% 保持系统原生显示 (#2041)\n2.优化：控制布局加载与启动扫描速度，新增 LayoutMetadataScanner 按字节扫描布局文件并跳过按键数据，启动与列表加载不再随布局复杂程度变慢 (#2031)\n3.优化：布局编辑改为显式按需保存，加载或编辑任意布局不再把列表内其余布局完整解析后写盘 (#2031)\n4.修复：打开快捷输入、发送键值等启动器弹窗会触发游戏暂停的问题，SDL 焦点改为跟随活动前后台状态，弹窗短暂抢焦点不再转发失焦 (#2051)\n5.修复：控件下载页截图被拉伸裁剪的问题，截图列表条目改用自适应宽高的布局，Glide 解码尺寸封顶 1280 并显式降采样 (#2044)"
       }
     ],
-    "netdiskUrl": "https://pan.quark.cn/s/a9b90379435e",
-    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.4.9/FCL-release-1.3.4.9-all.apk"
+    "netdiskUrl": "https://pan.quark.cn/s/86531154be33",
+    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.0/FCL-release-1.3.5.0-all.apk"
   }
 ]

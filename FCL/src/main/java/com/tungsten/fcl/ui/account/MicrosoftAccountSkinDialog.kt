@@ -1,19 +1,23 @@
 package com.tungsten.fcl.ui.account
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
+import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.core.graphics.ColorUtils
 import com.mio.skin.SkinRenderer
 import com.mio.skin.restoreSkinSwitches
+import com.mio.ui.applySelectableItemStyle
 import com.mio.util.getScreenHeight
 import com.mio.util.getScreenWidth
 import com.tungsten.fcl.R
 import com.tungsten.fcl.activity.MainActivity
 import com.tungsten.fcl.databinding.DialogMicrosoftAccountSkinBinding
+import com.tungsten.fcl.databinding.ItemAccountCapeBinding
 import com.tungsten.fclauncher.utils.FCLPath
 import com.tungsten.fclcore.auth.AuthenticationException
 import com.tungsten.fclcore.auth.microsoft.MicrosoftAccount
@@ -23,7 +27,8 @@ import com.tungsten.fclcore.util.skin.InvalidSkinException
 import com.tungsten.fclcore.util.skin.NormalizedSkin
 import com.tungsten.fcllibrary.component.dialog.FCLAlertDialog
 import com.tungsten.fcllibrary.component.dialog.FCLDialog
-import com.tungsten.fcllibrary.component.view.FCLButton
+import com.tungsten.fcllibrary.component.theme.ThemeEngine
+import com.tungsten.fcllibrary.component.view.FCLImageView
 import com.tungsten.fcllibrary.component.view.FCLTextView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +38,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.logging.Level
+import kotlin.math.roundToInt
 
 class MicrosoftAccountSkinDialog(
     context: Context,
@@ -49,6 +56,7 @@ class MicrosoftAccountSkinDialog(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var capes: List<MinecraftProfileResponseCape> = emptyList()
     private var capeLoading = false
+    private val capeTextures = ConcurrentHashMap<String, Bitmap>()
 
     init {
         setContentView(binding.root)
@@ -154,7 +162,6 @@ class MicrosoftAccountSkinDialog(
         }
     }
 
-    @SuppressLint("SetTextI18n")
     private fun buildCapeList() {
         binding.capeListLayout.removeAllViews()
         if (capes.isEmpty()) {
@@ -165,21 +172,64 @@ class MicrosoftAccountSkinDialog(
             return
         }
 
+        val density = context.resources.displayMetrics.density
+        val inflater = LayoutInflater.from(context)
+        // 卡片底色为固定的浅/深灰，文字取亮暗模式的黑/白，避免跟随主色反色后与底色撞色
+        val textColor = ThemeEngine.getSystemAutoTint(context)
+        val stateColor = ColorUtils.setAlphaComponent(textColor, 0x99)
         for (cape in capes) {
-            val capeBtn = FCLButton(context)
-            val aliasText =
-                if (cape.alias != null && cape.alias.isNotEmpty()) cape.alias else cape.id
-            val stateText = when (cape.state) {
-                "ACTIVE" -> " [${context.getString(R.string.account_cape_active)}]"
-                else -> ""
-            }
-            capeBtn.text = "$aliasText$stateText"
-            capeBtn.setAllCaps(false)
-            capeBtn.setOnClickListener {
+            val item = ItemAccountCapeBinding.inflate(inflater, binding.capeListLayout, false)
+            val active = cape.state == "ACTIVE"
+            item.capeName.text = if (cape.alias.isNullOrEmpty()) cape.id else cape.alias
+            item.capeName.setTextColor(textColor)
+            item.capeState.setTextColor(stateColor)
+            item.capeState.visibility = if (active) View.VISIBLE else View.GONE
+            applySelectableItemStyle(context, item.root, null, active, density)
+            item.root.setOnClickListener {
                 activateCape(cape.id)
             }
-            binding.capeListLayout.addView(capeBtn)
+            loadCapePreview(cape, item.capePreview)
+            binding.capeListLayout.addView(item.root)
         }
+    }
+
+    /** 异步加载披风正面缩略图，加载失败时保持空白占位 */
+    private fun loadCapePreview(cape: MinecraftProfileResponseCape, imageView: FCLImageView) {
+        scope.launch {
+            val texture = fetchCapeTexture(cape.url) ?: return@launch
+            val front = runCatching { cropCapeFront(texture) }.getOrNull() ?: return@launch
+            withContext(Dispatchers.Main) {
+                imageView.setImageDrawable(
+                    // 贴图为像素画，关闭过滤避免放大后发虚
+                    BitmapDrawable(context.resources, front).apply { isFilterBitmap = false }
+                )
+            }
+        }
+    }
+
+    /** 下载披风贴图并缓存，列表缩略图与 3D 预览共用同一份数据 */
+    private suspend fun fetchCapeTexture(url: String): Bitmap? {
+        capeTextures[url]?.let { return it }
+        return try {
+            val conn = URL(url).openConnection()
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+            BitmapFactory.decodeStream(conn.getInputStream())
+                ?.also { capeTextures[url] = it }
+        } catch (e: Exception) {
+            LOG.log(Level.WARNING, "Failed to load cape texture", e)
+            null
+        }
+    }
+
+    /** 截取披风贴图正面区域（标准 64×32 贴图为 (1,1) 起点、10×16 大小），非标准尺寸按比例换算 */
+    private fun cropCapeFront(texture: Bitmap): Bitmap {
+        val scale = texture.width / 64f
+        val x = (1 * scale).roundToInt().coerceIn(0, texture.width - 1)
+        val y = (1 * scale).roundToInt().coerceIn(0, texture.height - 1)
+        val width = (10 * scale).roundToInt().coerceIn(1, texture.width - x)
+        val height = (16 * scale).roundToInt().coerceIn(1, texture.height - y)
+        return Bitmap.createBitmap(texture, x, y, width, height)
     }
 
     private fun activateCape(capeId: String) {
@@ -193,19 +243,7 @@ class MicrosoftAccountSkinDialog(
             try {
                 account.showCape(capeId)
                 // Load cape bitmap from URL for immediate preview update
-                val capeBitmap = if (capeUrl != null) {
-                    withContext(Dispatchers.IO) {
-                        try {
-                            val conn = URL(capeUrl).openConnection()
-                            conn.connectTimeout = 8000
-                            conn.readTimeout = 8000
-                            BitmapFactory.decodeStream(conn.getInputStream())
-                        } catch (e: Exception) {
-                            LOG.log(Level.WARNING, "Failed to load cape image for preview", e)
-                            null
-                        }
-                    }
-                } else null
+                val capeBitmap = capeUrl?.let { fetchCapeTexture(it) }
                 withContext(Dispatchers.Main) {
                     capeLoading = false
                     setLoading(false)
