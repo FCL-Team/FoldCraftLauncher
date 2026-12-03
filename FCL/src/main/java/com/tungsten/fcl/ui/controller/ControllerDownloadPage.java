@@ -54,7 +54,7 @@ public class ControllerDownloadPage extends FCLPage implements View.OnClickListe
     private void create() {
         binding = PageControllerDownloadBinding.bind(getContentView());
 
-        Glide.with(getContext()).load(url + "icon.png").into(binding.icon);
+        Glide.with(getContext()).load(url + "icon.webp").into(binding.icon);
         binding.name.setText(index.getName());
         StringBuilder stringBuilder = new StringBuilder();
         categories.forEach(it -> stringBuilder.append(it).append("   "));
@@ -84,7 +84,7 @@ public class ControllerDownloadPage extends FCLPage implements View.OnClickListe
                 String num = i + "";
                 if (num.length() == 1)
                     num = "0" + num;
-                screenshotUrls.add(screenshotUrl + num + ".png");
+                screenshotUrls.add(screenshotUrl + num + ".webp");
             }
             String[] allDevices = new String[]{
                     getContext().getString(R.string.control_download_device_phone),
