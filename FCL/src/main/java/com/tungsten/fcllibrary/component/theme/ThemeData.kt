@@ -111,10 +111,17 @@ data class ThemeData(
                     context.getSharedPreferences("theme", Context.MODE_PRIVATE)
                         .contains("theme_color")
             val effective = if (migrated) migrateFromSharedPreferences(context) else pref
-            val lt = ImageUtil.load(context.filesDir.absolutePath + "/background/lt.png")
-                .orElse(ConvertUtils.getBitmapFromRes(context, R.drawable.background_light))
-            val dk = ImageUtil.load(context.filesDir.absolutePath + "/background/dk.png")
-                .orElse(ConvertUtils.getBitmapFromRes(context, R.drawable.background_dark))
+            val metrics = context.resources.displayMetrics
+            val lt = ImageUtil.loadScaled(
+                context.filesDir.absolutePath + "/background/lt.png",
+                metrics.widthPixels,
+                metrics.heightPixels
+            ).orElse(ConvertUtils.getBitmapFromRes(context, R.drawable.background_light))
+            val dk = ImageUtil.loadScaled(
+                context.filesDir.absolutePath + "/background/dk.png",
+                metrics.widthPixels,
+                metrics.heightPixels
+            ).orElse(ConvertUtils.getBitmapFromRes(context, R.drawable.background_dark))
             return ThemeData(
                 effective.color, effective.colorDark, effective.color2, effective.color2Dark,
                 effective.fullscreen, effective.closeSkinModel, effective.animationSpeed,

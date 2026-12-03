@@ -6,17 +6,22 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import androidx.core.content.edit
 import com.mio.datastore.appSettingsDataStore
 import com.mio.manager.RendererManager
 import com.tungsten.fcl.FCLApp
+import com.tungsten.fcl.util.StartupTimer
+import com.tungsten.fclcore.util.gson.JsonUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /**
  * 插件统一管理：一次扫描已安装的插件应用（含固定包名的 FFmpeg 插件），
@@ -46,15 +51,28 @@ object PluginManager {
         val packageName: String,
         val label: String,
         val versionName: String?,
-        val icon: Drawable?,
         val types: Set<PluginType>,
         val appInfo: ApplicationInfo,
         val lastUpdateTime: Long,
-    )
+    ) {
+        /**
+         * 插件图标按需加载：只有插件管理页展示需要，启动扫描不必解析各插件 APK 的图标资源。
+         */
+        val icon: Drawable? by lazy(LazyThreadSafetyMode.NONE) {
+            runCatching { appInfo.loadIcon(FCLApp.getAppContext().packageManager) }.getOrNull()
+        }
+    }
 
     private const val SCAN_FLAGS = PackageManager.GET_META_DATA
 
+    /** 插件包名缓存：启动时按缓存包名直接查询，免去全机应用扫描 */
+    private const val PREF_SCAN_CACHE = "plugin_scan_packages"
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 缓存校验每个进程只安排一次 */
+    @Volatile
+    private var verifyScheduled = false
 
     /** 禁用的插件包名集合（内存缓存，DataStore 持久化） */
     private val disabledPackages = MutableStateFlow<Set<String>>(emptySet())
@@ -132,10 +150,32 @@ object PluginManager {
     }
 
     @SuppressLint("QueryPermissionsNeeded")
+    @Synchronized
     private fun scan(context: Context) {
         isScanInit = true
         scannedApps.clear()
         val pm = context.packageManager
+        val cached = readCachedPackages(context)
+        val apps = if (cached == null) {
+            // 首次扫描：全量探测并写入缓存
+            fullScan(pm).also { writeCachedPackages(context, it.map(PluginApp::packageName)) }
+        } else {
+            // 缓存命中：只查询记录的插件包，已卸载的包顺带从缓存剔除
+            cached.mapNotNull { collectApp(pm, it) }.also { found ->
+                if (found.size != cached.size) {
+                    writeCachedPackages(context, found.map(PluginApp::packageName))
+                }
+            }
+        }
+        scannedApps.addAll(apps.distinctBy { it.packageName }.sortedBy { it.label.lowercase() })
+        if (cached != null) {
+            scheduleCacheVerify(context)
+        }
+    }
+
+    /** 全量扫描：遍历带桌面入口的已安装应用，按 meta-data 声明识别插件 */
+    @SuppressLint("QueryPermissionsNeeded")
+    private fun fullScan(pm: PackageManager): List<PluginApp> {
         val apps = mutableListOf<PluginApp>()
         pm.queryIntentActivities(Intent(Intent.ACTION_MAIN), SCAN_FLAGS).forEach { resolved ->
             val info = resolved.activityInfo?.applicationInfo ?: return@forEach
@@ -152,7 +192,51 @@ object PluginManager {
             buildApp(pm, pm.getApplicationInfo(FFMPEG_PACKAGE, 0))?.let { apps.add(it) }
         } catch (_: PackageManager.NameNotFoundException) {
         }
-        scannedApps.addAll(apps.distinctBy { it.packageName }.sortedBy { it.label.lowercase() })
+        return apps
+    }
+
+    /** 按包名取插件应用（缓存路径）：包已卸载或不再是插件时返回 null */
+    private fun collectApp(pm: PackageManager, packageName: String): PluginApp? {
+        val info = runCatching { pm.getApplicationInfo(packageName, SCAN_FLAGS) }.getOrNull() ?: return null
+        if (info.flags and ApplicationInfo.FLAG_SYSTEM != 0) return null
+        return buildApp(pm, info)
+    }
+
+    /** 读取插件包名缓存；null 表示从未扫描过，需要全量扫描 */
+    private fun readCachedPackages(context: Context): List<String>? {
+        val prefs = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
+        if (!prefs.contains(PREF_SCAN_CACHE)) return null
+        val raw = prefs.getString(PREF_SCAN_CACHE, null) ?: return null
+        return runCatching { JsonUtils.GSON.fromJson(raw, Array<String>::class.java).toList() }
+            .getOrDefault(emptyList())
+    }
+
+    private fun writeCachedPackages(context: Context, packages: Collection<String>) {
+        context.getSharedPreferences("launcher", Context.MODE_PRIVATE).edit {
+            putString(PREF_SCAN_CACHE, JsonUtils.GSON.toJson(packages.toList()))
+        }
+    }
+
+    /**
+     * 缓存路径下安排一次后台全量校验：发现插件安装/卸载时更新缓存并重建插件列表，
+     * 使新安装的插件不必等到打开插件管理页才被识别。延迟执行，避开启动流程。
+     */
+    private fun scheduleCacheVerify(context: Context) {
+        if (verifyScheduled) return
+        verifyScheduled = true
+        scope.launch {
+            delay(2000)
+            val pm = context.packageManager
+            val foundPackages = fullScan(pm).map { it.packageName }.toSet()
+            val currentPackages = synchronized(this@PluginManager) {
+                scannedApps.map { it.packageName }.toSet()
+            }
+            if (foundPackages == currentPackages) return@launch
+            writeCachedPackages(context, foundPackages)
+            withContext(Dispatchers.Main) {
+                refreshAll(context)
+            }
+        }
     }
 
     /** 无有效类型声明的包（如仅声明了 fclPlugin 但未提供任何插件内容）返回 null */
@@ -177,13 +261,10 @@ object PluginManager {
         val packageName = info.packageName
         val label = runCatching { info.loadLabel(pm).toString() }.getOrDefault(packageName)
         val packageInfo = runCatching { pm.getPackageInfo(packageName, 0) }.getOrNull()
-        val versionName = packageInfo?.versionName
-        val icon = runCatching { info.loadIcon(pm) }.getOrNull()
         return PluginApp(
             packageName,
             label,
-            versionName,
-            icon,
+            packageInfo?.versionName,
             types,
             info,
             packageInfo?.lastUpdateTime ?: 0L

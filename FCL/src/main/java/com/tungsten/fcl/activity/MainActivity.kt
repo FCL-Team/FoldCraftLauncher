@@ -17,6 +17,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewTreeObserver
 import android.view.animation.BounceInterpolator
 import android.view.animation.OvershootInterpolator
 import android.widget.Toast
@@ -494,6 +495,20 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
         handleNotificationIntent(intent)
         applyPendingOpenDownload()
         setupLiveBackground()
+        // 首帧打点：区分首次布局与首次绘制完成的时刻
+        binding.root.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
+            override fun onGlobalLayout() {
+                binding.root.viewTreeObserver.removeOnGlobalLayoutListener(this)
+                StartupTimer.mark("Main.layoutDone")
+            }
+        })
+        binding.root.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                binding.root.viewTreeObserver.removeOnPreDrawListener(this)
+                StartupTimer.mark("Main.firstDraw")
+                return true
+            }
+        })
         StartupTimer.mark("Main.onCreate.end")
     }
 
@@ -582,6 +597,11 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> twoFingerTracking = false
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        StartupTimer.mark("Main.attached")
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
