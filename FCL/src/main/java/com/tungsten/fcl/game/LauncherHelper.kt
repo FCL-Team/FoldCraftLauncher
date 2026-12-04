@@ -335,7 +335,9 @@ class LauncherHelper(
         for (library in version.libraries) {
             val name = library.name
             if (name.startsWith("net.java.dev.jna:jna:")) {
-                jnaVersion = library.version
+                // 26.4-pre-3 起 Mojang 改用自编译的 JNA，版本号带 -mojang 后缀；
+                // 其 Android 端 so 仍与上游版本一致，去掉后缀以复用原版 natives
+                jnaVersion = library.version.substringBefore('-')
             } else if (name.startsWith("org.lwjgl.lwjgl:lwjgl:") || name.startsWith("org.lwjgl:lwjgl:")) {
                 // 新旧 LWJGL 声明可能并存(如 lwj3ify 的 3.x 与基础版本的 2.x),取最高版本
                 val current = VersionNumber.asVersion(library.version)
