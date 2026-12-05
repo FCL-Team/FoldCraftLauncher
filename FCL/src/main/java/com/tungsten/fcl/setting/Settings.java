@@ -19,7 +19,6 @@ package com.tungsten.fcl.setting;
 
 import com.tungsten.fcl.game.FCLCacheRepository;
 import com.tungsten.fclauncher.utils.FCLPath;
-import com.tungsten.fcl.util.StartupTimer;
 import com.tungsten.fclcore.task.Schedulers;
 import com.tungsten.fclcore.util.CacheRepository;
 
@@ -43,19 +42,13 @@ public final class Settings {
 
     private Settings() {
         DownloadProviders.init();
-        StartupTimer.mark("Settings.downloadProviders");
         Accounts.init();
-        StartupTimer.mark("Settings.accounts");
         Profiles.init();
-        StartupTimer.mark("Settings.profiles");
         Schedulers.defaultScheduler().execute(Controllers::init);
-        StartupTimer.mark("Settings.controllers");
         AuthlibInjectorServers.init();
-        StartupTimer.mark("Settings.authlib");
 
         CacheRepository.setInstance(FCLCacheRepository.REPOSITORY);
         FCLCacheRepository.REPOSITORY.setDirectory(FCLPath.CACHE_DIR);
-        StartupTimer.mark("Settings.cacheRepo");
     }
 
 }

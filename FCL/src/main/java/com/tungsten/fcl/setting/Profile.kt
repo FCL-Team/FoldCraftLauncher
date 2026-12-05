@@ -40,10 +40,7 @@ class Profile {
             onChanged?.invoke()
         }
 
-    /**
-     * 游戏目录：以仓库目录为唯一数据源。改为其他目录时切换仓库并重新加载版本；
-     * 构造阶段目录已由 [FCLGameRepository] 承载，不再触发版本加载。
-     */
+    /** 游戏目录：以仓库目录为唯一数据源，改为其他目录时切换仓库并重新加载版本 */
     var gameDir: File
         get() = repository.baseDirectory
         set(value) {
@@ -135,7 +132,8 @@ class Profile {
     }
 
     private fun checkSelectedVersion() {
-        if (!repository.isLoaded) return
+        // 刷新失败时版本列表不完整，不据此改写选中版本
+        if (!repository.isLoaded || repository.isRefreshFailed) return
         val newValue = selectedVersion
         if (!repository.hasVersion(newValue)) {
             val version = repository.getVersions().stream().findFirst().map(Version::getId)

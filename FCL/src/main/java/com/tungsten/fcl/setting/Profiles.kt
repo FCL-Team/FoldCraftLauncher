@@ -2,7 +2,6 @@ package com.tungsten.fcl.setting
 
 import com.tungsten.fcl.FCLApp
 import com.tungsten.fcl.R
-import com.tungsten.fcl.util.StartupTimer
 import com.tungsten.fcl.util.WeakListenerHolder
 import com.tungsten.fclauncher.utils.FCLPath
 import com.tungsten.fclcore.event.EventBus
@@ -114,7 +113,6 @@ object Profiles {
     fun init() {
         if (initialized) return
 
-        StartupTimer.mark("Profiles.init.begin")
         val names = HashSet<String>()
         ConfigHolder.config().configurations.forEach { (name, profile) ->
             if (!names.add(name)) return@forEach
@@ -123,7 +121,6 @@ object Profiles {
             profiles.add(profile)
         }
         checkProfiles()
-        StartupTimer.mark("Profiles.init.configs ${profiles.size} profiles")
 
         initialized = true
         val profile =
@@ -136,9 +133,6 @@ object Profiles {
                 .registerWeak { event ->
                     val profile = _selectedProfile.value ?: return@registerWeak
                     if (profile.repository === event!!.getSource()) {
-                        StartupTimer.mark(
-                            "Profiles.versionsLoaded ${profile.repository.versionCount} versions"
-                        )
                         bindSelectedVersion(profile)
                         _versionsRefreshed.value += 1
                     }
@@ -146,7 +140,6 @@ object Profiles {
         )
         isFirstRefresh = false
         profile.repository.refreshVersionsAsync().start()
-        StartupTimer.mark("Profiles.init.end (versions load requested)")
     }
 
     /** 设置选中 Profile（统一走校验、保存与版本绑定逻辑，同步通知监听者） */

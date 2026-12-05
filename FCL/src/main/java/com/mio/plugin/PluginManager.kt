@@ -10,7 +10,6 @@ import androidx.core.content.edit
 import com.mio.datastore.appSettingsDataStore
 import com.mio.manager.RendererManager
 import com.tungsten.fcl.FCLApp
-import com.tungsten.fcl.util.StartupTimer
 import com.tungsten.fclcore.util.gson.JsonUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +73,10 @@ object PluginManager {
     @Volatile
     private var verifyScheduled = false
 
+    /** 下次扫描跳过包名缓存做全量扫描（由 invalidate 置位） */
+    @Volatile
+    private var skipCacheOnce = false
+
     /** 禁用的插件包名集合（内存缓存，DataStore 持久化） */
     private val disabledPackages = MutableStateFlow<Set<String>>(emptySet())
 
@@ -91,9 +94,10 @@ object PluginManager {
         }
 
     /** 失效扫描缓存：卸载/安装在系统侧发生，进程内缓存不会自动感知，
-     *  需要在合适的时机（如插件管理页回到前台）主动失效后重扫 */
+     *  需要在合适的时机（如插件管理页回到前台）主动失效后重扫；重扫跳过包名缓存，以发现新安装的插件 */
     fun invalidate() {
         isScanInit = false
+        skipCacheOnce = true
     }
 
     /** 已识别的全部插件应用（含已禁用，供管理页展示） */
@@ -155,9 +159,10 @@ object PluginManager {
         isScanInit = true
         scannedApps.clear()
         val pm = context.packageManager
-        val cached = readCachedPackages(context)
+        val cached = if (skipCacheOnce) null else readCachedPackages(context)
+        skipCacheOnce = false
         val apps = if (cached == null) {
-            // 首次扫描：全量探测并写入缓存
+            // 全量探测并写入缓存
             fullScan(pm).also { writeCachedPackages(context, it.map(PluginApp::packageName)) }
         } else {
             // 缓存命中：只查询记录的插件包，已卸载的包顺带从缓存剔除
@@ -202,13 +207,12 @@ object PluginManager {
         return buildApp(pm, info)
     }
 
-    /** 读取插件包名缓存；null 表示从未扫描过，需要全量扫描 */
+    /** 读取插件包名缓存；null 表示缓存不可用（从未扫描过或已损坏），需要全量扫描 */
     private fun readCachedPackages(context: Context): List<String>? {
         val prefs = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
         if (!prefs.contains(PREF_SCAN_CACHE)) return null
         val raw = prefs.getString(PREF_SCAN_CACHE, null) ?: return null
-        return runCatching { JsonUtils.GSON.fromJson(raw, Array<String>::class.java).toList() }
-            .getOrDefault(emptyList())
+        return runCatching { JsonUtils.GSON.fromJson(raw, Array<String>::class.java).toList() }.getOrNull()
     }
 
     private fun writeCachedPackages(context: Context, packages: Collection<String>) {

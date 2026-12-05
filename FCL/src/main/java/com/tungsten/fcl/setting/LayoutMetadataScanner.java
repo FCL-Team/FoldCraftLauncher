@@ -1,7 +1,6 @@
 package com.tungsten.fcl.setting;
 
 import com.google.gson.JsonParseException;
-import com.tungsten.fcl.util.StartupTimer;
 
 import java.io.File;
 import java.io.IOException;
@@ -37,10 +36,7 @@ final class LayoutMetadataScanner {
      * @param targetGroupId 需要读取按键数据的布局 id，null 表示只读取元数据
      */
     static Metadata scan(File file, String targetGroupId) throws IOException {
-        StartupTimer.mark("Scanner.readAllBytes.begin " + file.getName());
-        byte[] bytes = Files.readAllBytes(file.toPath());
-        StartupTimer.mark("Scanner.readAllBytes.end " + file.getName() + " " + bytes.length + "B");
-        return new LayoutMetadataScanner(bytes, targetGroupId).parse();
+        return new LayoutMetadataScanner(Files.readAllBytes(file.toPath()), targetGroupId).parse();
     }
 
     /**
