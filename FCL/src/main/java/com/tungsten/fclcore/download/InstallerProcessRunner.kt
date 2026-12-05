@@ -10,6 +10,8 @@ import com.tungsten.fclcore.util.Logging
 import com.tungsten.fclcore.util.io.FileUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -73,6 +75,9 @@ object InstallerProcessRunner {
      *  仅兜底 CPU 持续增长但永不结束的病态场景，正常安装远达不到 */
     private const val JVM_HARD_TIMEOUT_MS = 10 * 60 * 1000L
 
+    /** 安装会话互斥：:jvm 进程与其常驻 JVM 在应用内共享 */
+    private val installSessionMutex = Mutex()
+
     /**
      * 超时类失败（进程无响应 / 未返回退出码 / 未能启动），可自动重试；
      * 其他失败（如退出码内容异常）不可重试。
@@ -105,8 +110,30 @@ object InstallerProcessRunner {
 
     /**
      * 挂起版运行器：语义与 [run] 相同，供协程内直接调用。
+     *
+     * :jvm 进程与常驻 JVM 在应用内共享，同时开两个安装会话会让两个阶段并发跑在同一
+     * JVM 上（exit trap、stdio 管道都是进程级单例），故在此串行化，并发会话排队等待。
      */
     suspend fun runSuspending(
+        context: Context,
+        command: Array<String>,
+        java: Int,
+        isCancelled: () -> Boolean,
+        onLog: Consumer<String>,
+        onTick: LongConsumer,
+    ): Int = withInstallSession {
+        runExclusiveSuspending(context, command, java, isCancelled, onLog, onTick)
+    }
+
+    private suspend fun <T> withInstallSession(block: suspend () -> T): T {
+        if (installSessionMutex.isLocked) {
+            Logging.LOG.info("Another installer session is running, waiting for it to finish")
+        }
+        return installSessionMutex.withLock { block() }
+    }
+
+    /** 单次安装会话的独占执行体，调用方已持有 [installSessionMutex] */
+    private suspend fun runExclusiveSuspending(
         context: Context,
         command: Array<String>,
         java: Int,
