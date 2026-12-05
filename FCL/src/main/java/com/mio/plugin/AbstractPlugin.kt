@@ -2,7 +2,6 @@ package com.mio.plugin
 
 import android.content.Context
 import com.tungsten.fcl.FCLApp
-import com.tungsten.fcl.util.StartupTimer
 
 /**
  * 插件基类：统一列表懒初始化、插件扫描遍历（PluginManager.enabledApps）与刷新流程。
@@ -25,13 +24,9 @@ abstract class AbstractPlugin<T> {
     fun init(context: Context) {
         isInit = true
         onInit(context)
-        StartupTimer.mark("Plugin.onInit ${javaClass.simpleName}")
-        val apps = PluginManager.enabledApps(context)
-        StartupTimer.mark("Plugin.scan ${javaClass.simpleName} ${apps.size} apps")
-        apps.forEach {
+        PluginManager.enabledApps(context).forEach {
             parse(it)
         }
-        StartupTimer.mark("Plugin.parse ${javaClass.simpleName}")
     }
 
     fun refresh(context: Context) {

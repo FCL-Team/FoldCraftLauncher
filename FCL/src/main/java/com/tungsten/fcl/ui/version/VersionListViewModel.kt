@@ -6,7 +6,6 @@ import com.mio.cache.VersionCache
 import com.mio.datastore.VersionPinManager
 import com.tungsten.fcl.setting.Profile
 import com.tungsten.fcl.setting.Profiles
-import com.tungsten.fcl.util.StartupTimer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,7 +74,6 @@ class VersionListViewModel : ViewModel() {
             val ids = withContext(Dispatchers.IO) {
                 repository.displayVersions.map { it.id }.collect(Collectors.toList())
             }
-            StartupTimer.mark("VersionList.load.begin ${profile.name} ${ids.size} versions")
             // 会话级快照命中即时渲染，最新数据随后台重算覆盖（VersionCache 共享给弹窗）
             val snapshot = applyPin(profile, ids.mapNotNull { VersionCache.get(profile)[it] })
             if (snapshot.isNotEmpty()) {
@@ -85,7 +83,6 @@ class VersionListViewModel : ViewModel() {
             }
             val sorted = applyPin(profile, VersionCache.refresh(profile))
             update(profile, sorted, loading = false)
-            StartupTimer.mark("VersionList.load.end ${profile.name} ${sorted.size} entries")
         }
     }
 

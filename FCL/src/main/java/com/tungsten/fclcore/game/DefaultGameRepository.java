@@ -52,6 +52,8 @@ public class DefaultGameRepository implements GameRepository {
 
     private File baseDirectory;
     protected Map<String, Version> versions;
+    /** 最近一次版本刷新是否因解析异常而失败 */
+    private volatile boolean refreshFailed;
     private final ConcurrentHashMap<File, Optional<String>> gameVersions = new ConcurrentHashMap<>();
     /** 模组管理器按版本缓存，避免每次获取都重建并全量重扫模组目录 */
     private final Map<String, ModManager> modManagers = new ConcurrentHashMap<>();
@@ -333,8 +335,19 @@ public class DefaultGameRepository implements GameRepository {
 
     @Override
     public void refreshVersions() {
-        refreshVersionsImpl();
-        EventBus.EVENT_BUS.fireEvent(new RefreshedVersionsEvent(this));
+        refreshFailed = false;
+        try {
+            refreshVersionsImpl();
+        } catch (RuntimeException e) {
+            // 畸形版本数据导致的解析异常不让仓库停在未加载状态：
+            // 尚未加载过则降级为空版本列表，否则保留原有列表
+            LOG.log(Level.WARNING, "Failed to refresh versions in " + getBaseDirectory(), e);
+            if (versions == null)
+                versions = new TreeMap<>();
+            refreshFailed = true;
+        } finally {
+            EventBus.EVENT_BUS.fireEvent(new RefreshedVersionsEvent(this));
+        }
     }
 
     @Override
@@ -449,6 +462,10 @@ public class DefaultGameRepository implements GameRepository {
 
     public boolean isLoaded() {
         return versions != null;
+    }
+
+    public boolean isRefreshFailed() {
+        return refreshFailed;
     }
 
     public File getModpackConfiguration(String version) {

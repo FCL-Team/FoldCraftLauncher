@@ -126,7 +126,7 @@ public class LocalModpackPage extends ModpackPage implements View.OnClickListene
     protected void onInstall() {
         // 版本仓库后台加载中：此时无法校验版本名冲突，提示后中止
         if (!profile.getRepository().isLoaded()) {
-            Toast.makeText(getContext(), getContext().getString(R.string.version_loading), Toast.LENGTH_SHORT).show();
+            Toast.makeText(getContext(), R.string.version_loading, Toast.LENGTH_SHORT).show();
             return;
         }
         String name;

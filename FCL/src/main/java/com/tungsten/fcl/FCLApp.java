@@ -9,8 +9,6 @@ import android.os.StrictMode;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.tungsten.fcl.util.StartupTimer;
-
 import org.jetbrains.annotations.NotNull;
 
 import java.lang.ref.WeakReference;
@@ -28,7 +26,6 @@ public class FCLApp extends Application implements Application.ActivityLifecycle
 
     @Override
     public void onCreate() {
-        StartupTimer.mark("FCLApp.onCreate");
         // enabledStrictMode();
         super.onCreate();
         this.registerActivityLifecycleCallbacks(this);
@@ -69,29 +66,27 @@ public class FCLApp extends Application implements Application.ActivityLifecycle
 
     @Override
     public void onActivityCreated(@NonNull Activity activity, @Nullable Bundle bundle) {
-        StartupTimer.mark("Activity.created " + activity.getClass().getSimpleName());
         currentActivity = new WeakReference<>(activity);
     }
 
     @Override
     public void onActivityStarted(@NonNull Activity activity) {
-        StartupTimer.mark("Activity.started " + activity.getClass().getSimpleName());
         currentActivity = new WeakReference<>(activity);
     }
 
     @Override
     public void onActivityResumed(@NonNull Activity activity) {
-        StartupTimer.mark("Activity.resumed " + activity.getClass().getSimpleName());
+
     }
 
     @Override
     public void onActivityPaused(@NonNull Activity activity) {
-        StartupTimer.mark("Activity.paused " + activity.getClass().getSimpleName());
+
     }
 
     @Override
     public void onActivityStopped(@NonNull Activity activity) {
-        StartupTimer.mark("Activity.stopped " + activity.getClass().getSimpleName());
+
     }
 
     @Override
@@ -101,7 +96,6 @@ public class FCLApp extends Application implements Application.ActivityLifecycle
 
     @Override
     public void onActivityDestroyed(@NonNull Activity activity) {
-        StartupTimer.mark("Activity.destroyed " + activity.getClass().getSimpleName());
         if (currentActivity != null && currentActivity.get() == activity) {
             currentActivity = null;
         }

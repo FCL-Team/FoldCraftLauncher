@@ -6,7 +6,6 @@ import static com.tungsten.fclcore.fakefx.collections.FXCollections.observableAr
 import com.google.gson.JsonParseException;
 import com.tungsten.fcl.control.data.ControlViewGroup;
 import com.tungsten.fcl.util.Constants;
-import com.tungsten.fcl.util.StartupTimer;
 import com.tungsten.fclauncher.utils.FCLPath;
 import com.tungsten.fclcore.fakefx.beans.property.ReadOnlyListProperty;
 import com.tungsten.fclcore.fakefx.beans.property.ReadOnlyListWrapper;
@@ -123,11 +122,8 @@ public class Controllers {
             if (initialized)
                 return;
 
-            StartupTimer.mark("Controllers.addFromDisk.begin");
             addControllersFromDisk();
-            StartupTimer.mark("Controllers.addFromDisk.end");
             checkControllers();
-            StartupTimer.mark("Controllers.check.end");
 
             initialized = true;
         }
@@ -151,10 +147,8 @@ public class Controllers {
     private static ArrayList<Controller> getControllersFromDisk() {
         ArrayList<Controller> list = new ArrayList<>();
         List<File> jsons = FileUtils.listFilesByExtension(new File(FCLPath.CONTROLLER_DIR), "json");
-        StartupTimer.mark("Controllers.listFiles " + jsons.size());
         for (File json : jsons) {
             if (json.isFile()) {
-                StartupTimer.mark("Controllers.parse.begin " + json.getName() + " " + json.length() + "B");
                 try {
                     // 轻量解析：只读元数据与布局信息，按键数据在使用时按需加载
                     Controller controller = Controller.parseLightweight(json);
@@ -179,7 +173,6 @@ public class Controllers {
                     json.renameTo(new File(FCLPath.CONTROLLER_DIR, json.getName() + ".bak"));
                 }
             }
-            StartupTimer.mark("Controllers.parse.end " + json.getName());
         }
         return list;
     }
