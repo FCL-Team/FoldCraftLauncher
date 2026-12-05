@@ -55,7 +55,13 @@ class ProcessService : Service() {
     /** 阶段结束后的空闲自停延时：足够主进程读走退出码并投递下一阶段 */
     private val idleStopDelayMs = 60_000L
 
-    private val idleStopRunnable = Runnable { stopSelf() }
+    /** 最近一次 onStartCommand 的 startId，空闲自停按它请求停止 */
+    @Volatile
+    private var lastStartId = -1
+
+    // 带 startId 停止：投递新阶段后系统会更新该服务的 lastStartId，定时器先到的旧请求
+    // 被 service 侧忽略，避免新阶段刚投递就被误杀（无参 stopSelf 不做该校验）
+    private val idleStopRunnable = Runnable { stopSelf(lastStartId) }
 
     override fun onBind(intent: Intent?): IBinder? {
         return null
@@ -102,6 +108,7 @@ class ProcessService : Service() {
         }
         // 新阶段已投递：取消上一阶段的空闲自停计时，否则运行时长超过剩余空闲窗口的
         // 阶段会在运行中被 stopSelf 误杀
+        lastStartId = startId
         handler.removeCallbacks(idleStopRunnable)
         stageExecutor.execute { runStage(session, command, java) }
         return START_NOT_STICKY
@@ -166,15 +173,16 @@ class ProcessService : Service() {
                 if (exitCodeWritten.getAndSet(true)) {
                     return
                 }
-                writeExitCode(session, code)
-                // 阶段结束不结束进程：JVM 保持常驻，主进程启动下一阶段时若 JRE 一致
-                // 直接在本进程内复用。记录常驻 JVM 的 JRE，供主进程在 start 前预判
+                // 状态文件先于退出码落盘：主进程以退出码文件为阶段结束信号，读到后立刻
+                // 读状态文件做 JRE 预判，反过来写会撞上未更新的旧状态
                 if (FCLauncher.hasResidentHotSpot()) {
                     writeJvmState(java)
                 } else {
                     deleteJvmState()
                 }
-                // 空闲超时后 stopSelf 交还前台服务，由 onDestroy 释放常驻 JVM
+                writeExitCode(session, code)
+                // 阶段结束不结束进程：JVM 保持常驻，主进程启动下一阶段时若 JRE 一致
+                // 直接在本进程内复用；空闲超时后 stopSelf 交还前台服务，由 onDestroy 释放常驻 JVM
                 scheduleIdleStop()
             }
         }
