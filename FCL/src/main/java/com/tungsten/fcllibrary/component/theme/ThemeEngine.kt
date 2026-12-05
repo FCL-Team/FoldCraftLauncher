@@ -177,10 +177,17 @@ object ThemeEngine {
                 File(dkPath).copyTo(File(FCLPath.DK_BACKGROUND_PATH), overwrite = true)
             }
         }
-        val ltBitmap = ImageUtil.load(FCLPath.LT_BACKGROUND_PATH)
-            .orElse(ConvertUtils.getBitmapFromRes(context, R.drawable.background_light))
-        val dkBitmap = ImageUtil.load(FCLPath.DK_BACKGROUND_PATH)
-            .orElse(ConvertUtils.getBitmapFromRes(context, R.drawable.background_dark))
+        val metrics = context.resources.displayMetrics
+        val ltBitmap = ImageUtil.loadScaled(
+            FCLPath.LT_BACKGROUND_PATH,
+            metrics.widthPixels,
+            metrics.heightPixels
+        ).orElse(ConvertUtils.getBitmapFromRes(context, R.drawable.background_light))
+        val dkBitmap = ImageUtil.loadScaled(
+            FCLPath.DK_BACKGROUND_PATH,
+            metrics.widthPixels,
+            metrics.heightPixels
+        ).orElse(ConvertUtils.getBitmapFromRes(context, R.drawable.background_dark))
         val lt = BitmapDrawable(context.resources, ltBitmap)
         val dk = BitmapDrawable(context.resources, dkBitmap)
         updateTheme { it.copy(backgroundLt = lt, backgroundDk = dk) }

@@ -125,7 +125,8 @@ object Profiles {
         initialized = true
         val profile =
             profiles.find { it.name == ConfigHolder.config().selectedProfile } ?: profiles[0]
-        profile.repository.refreshVersions()
+        // 选中版本绑定与 versionsRefreshed tick 由刷新事件驱动：先注册监听再触发后台加载，
+        // 避免启动阶段等待版本列表解析完成
         setSelectedProfileInternal(profile)
         holder.add(
             EventBus.EVENT_BUS.channel(RefreshedVersionsEvent::class.java)
@@ -138,6 +139,7 @@ object Profiles {
                 }
         )
         isFirstRefresh = false
+        profile.repository.refreshVersionsAsync().start()
     }
 
     /** 设置选中 Profile（统一走校验、保存与版本绑定逻辑，同步通知监听者） */

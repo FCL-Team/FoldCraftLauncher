@@ -95,6 +95,7 @@ import com.tungsten.fcllibrary.component.view.FCLMenuView.OnSelectListener
 import com.tungsten.fcllibrary.util.ConvertUtils
 import com.tungsten.fcllibrary.util.shareLogFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -849,6 +850,12 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
      * 控制器未初始化时提示并晃动启动按钮
      */
     private fun launchVersion(versionId: String?) {
+        val selectedProfile = Profiles.getSelectedProfile()
+        // 版本仓库仍在后台加载：此时无法校验版本，提示后中止
+        if (!selectedProfile.repository.isLoaded) {
+            binding.title.setTextWithAnim(getString(R.string.version_loading))
+            return
+        }
         if (!Controllers.isInitialized()) {
             binding.title.setTextWithAnim(getString(R.string.message_loading_controllers))
             AnimUtil.playTranslationX(binding.start, 700, 0f, 50f, -50f, 50f, -50f, 0f)
@@ -856,7 +863,6 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
             return
         }
         QuarkPromo.interceptLaunch(this) {
-            val selectedProfile = Profiles.getSelectedProfile()
             DriverPlugin.selected = runCatching {
                 DriverPlugin.driverList.find {
                     it.driver == selectedProfile.getVersionSetting(versionId).driver
@@ -1052,9 +1058,11 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
     }
 
     private fun loadVersion(version: String?) {
+        profile = Profiles.getSelectedProfile()
         isVersionLoading = true
         binding.versionProgress.visibility = View.VISIBLE
-        profile = Profiles.getSelectedProfile()
+        // 版本仓库尚未加载完成（启动后后台加载中）：保持进度态，加载完成由 versionsRefreshed 重入
+        if (!profile.repository.isLoaded) return
         if (version != null && profile.repository.hasVersion(version)) {
             lifecycleScope.launch(Dispatchers.IO) {
                 var game: String? = null
@@ -1107,17 +1115,21 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
             isVersionLoading = false
             binding.versionProgress.visibility = View.GONE
             binding.versionName.text = getString(R.string.version_no_version)
-            binding.versionHint.isVisible = false
+            // 版本列表刷新失败时给出提示，其余无版本场景隐藏说明文字
+            binding.versionHint.apply {
+                if (profile.repository.isRefreshFailed) setText(R.string.version_load_failed)
+                isVisible = profile.repository.isRefreshFailed
+            }
             binding.icon.setImageDrawable(pixelAwareIcon(this, R.drawable.img_grass))
         }
     }
 
     private fun setupVersionDisplay() {
-        // 选中版本变化时刷新主界面版本显示（Repository 单例 StateFlow，随 Activity 生命周期取消）
+        // 选中版本变化或版本仓库刷新完成时刷新主界面版本显示（Repository 单例 StateFlow，随 Activity 生命周期取消）：
+        // 启动阶段版本在后台加载，加载完成前保持进度态，完成后由 versionsRefreshed tick 重载
         lifecycleScope.launch {
-            Profiles.selectedVersion.collect { s ->
-                loadVersion(s)
-            }
+            combine(Profiles.selectedVersion, Profiles.versionsRefreshed) { version, _ -> version }
+                .collect { loadVersion(it) }
         }
         // 预创建版本列表 VM（selectedProfile/tick 驱动，自动加载并随版本刷新重算），
         // 主界面快速切换弹窗与版本列表页共享同一份状态

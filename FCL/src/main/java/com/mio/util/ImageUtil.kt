@@ -31,6 +31,24 @@ class ImageUtil {
             return Optional.ofNullable(BitmapFactory.decodeFile(path))
         }
 
+        /**
+         * 按最小分辨率约束解码图片：在不低于 [minWidth] x [minHeight] 的前提下做 2 的幂降采样，
+         * 避免分辨率远超屏幕的背景图按原尺寸解码与上传纹理。
+         */
+        @JvmStatic
+        fun loadScaled(path: String, minWidth: Int, minHeight: Int): Optional<Bitmap> {
+            if (!File(path).exists()) return Optional.empty()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return Optional.empty()
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= minWidth && bounds.outHeight / (sample * 2) >= minHeight) {
+                sample *= 2
+            }
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            return Optional.ofNullable(BitmapFactory.decodeFile(path, options))
+        }
+
         @JvmStatic
         fun loadInto(view: View, drawable: Drawable) {
             // 派生独立实例：多个视图共享同一 Drawable 实例时 setBounds 会互相覆盖
