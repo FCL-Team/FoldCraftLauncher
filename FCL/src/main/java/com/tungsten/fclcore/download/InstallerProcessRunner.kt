@@ -10,6 +10,8 @@ import com.tungsten.fclcore.util.Logging
 import com.tungsten.fclcore.util.io.FileUtils
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -35,6 +37,9 @@ object InstallerProcessRunner {
 
     /** ProcessService 接收会话 ID 的 extra 键，同一会话内主进程与 :jvm 进程读写同名文件 */
     const val EXTRA_SESSION = "installer_session"
+
+    /** 常驻 JVM 状态文件名：:jvm 阶段结束且 JVM 保留时写入，内容为“pid:java版本” */
+    const val JVM_STATE_FILE = "fcl_process_jvm_state.txt"
 
     /** 安装器日志文件名，位于 FCLPath.LOG_DIR 下 */
     const val INSTALLER_LOG_FILE = "latest_api_installer.log"
@@ -70,6 +75,9 @@ object InstallerProcessRunner {
      *  仅兜底 CPU 持续增长但永不结束的病态场景，正常安装远达不到 */
     private const val JVM_HARD_TIMEOUT_MS = 10 * 60 * 1000L
 
+    /** 安装会话互斥：:jvm 进程与其常驻 JVM 在应用内共享 */
+    private val installSessionMutex = Mutex()
+
     /**
      * 超时类失败（进程无响应 / 未返回退出码 / 未能启动），可自动重试；
      * 其他失败（如退出码内容异常）不可重试。
@@ -102,8 +110,30 @@ object InstallerProcessRunner {
 
     /**
      * 挂起版运行器：语义与 [run] 相同，供协程内直接调用。
+     *
+     * :jvm 进程与常驻 JVM 在应用内共享，同时开两个安装会话会让两个阶段并发跑在同一
+     * JVM 上（exit trap、stdio 管道都是进程级单例），故在此串行化，并发会话排队等待。
      */
     suspend fun runSuspending(
+        context: Context,
+        command: Array<String>,
+        java: Int,
+        isCancelled: () -> Boolean,
+        onLog: Consumer<String>,
+        onTick: LongConsumer,
+    ): Int = withInstallSession {
+        runExclusiveSuspending(context, command, java, isCancelled, onLog, onTick)
+    }
+
+    private suspend fun <T> withInstallSession(block: suspend () -> T): T {
+        if (installSessionMutex.isLocked) {
+            Logging.LOG.info("Another installer session is running, waiting for it to finish")
+        }
+        return installSessionMutex.withLock { block() }
+    }
+
+    /** 单次安装会话的独占执行体，调用方已持有 [installSessionMutex] */
+    private suspend fun runExclusiveSuspending(
         context: Context,
         command: Array<String>,
         java: Int,
@@ -172,6 +202,7 @@ object InstallerProcessRunner {
         startedFile.delete()
         logFile.delete()
 
+        awaitCompatibleResidentJvm(context, java)
         startProcessService(context, command, java, sessionId)
 
         var consumedChars = 0
@@ -301,6 +332,55 @@ object InstallerProcessRunner {
             if (tail.isBlank()) "" else "\n" + context.getString(R.string.installer_recent_logs) + "\n$tail"
         } catch (e: Exception) {
             ""
+        }
+    }
+
+    /**
+     * 常驻 JVM 的 JRE 与本次阶段不一致时先回收 :jvm 进程。
+     *
+     * 常驻 JVM 创建后无法再接受另一版本 JRE 的字节码，而换 JRE 重试链要求同一阶段
+     * 以新 JRE 重跑；只靠 :jvm 内静态校验会被动等到本次阶段失败后才回收，主进程侧
+     * 看到的退出码会一直对应旧 JRE，无法推进。这里在 start 前按状态文件预判并等待
+     * 进程退出，确保新进程不会与旧进程竞争同名文件。
+     */
+    private suspend fun awaitCompatibleResidentJvm(context: Context, java: Int) {
+        val stateFile = File(context.cacheDir, JVM_STATE_FILE)
+        val (pid, residentJava) = readResidentJvm(stateFile) ?: return
+        if (residentJava == java) {
+            return
+        }
+        Logging.LOG.info("Resident installer JVM runs JRE $residentJava, restarting for JRE $java")
+        Process.killProcess(pid)
+        for (i in 0 until 40) {
+            if (!File("/proc/$pid").exists()) {
+                break
+            }
+            delay(50L)
+        }
+    }
+
+    /** 读取常驻 JVM 状态文件（内容 pid:java），文件缺失/格式非法/进程已退出时返回 null */
+    private fun readResidentJvm(file: File): Pair<Int, Int>? {
+        val text = try {
+            FileUtils.readText(file).trim()
+        } catch (e: IOException) {
+            return null
+        }
+        val parts = text.split(':')
+        val pid = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val java = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        return if (isInstallerProcess(pid)) pid to java else null
+    }
+
+    /** /proc/<pid> 存在且命令行指向 :jvm，避免 pid 被系统复用后误杀其他进程 */
+    private fun isInstallerProcess(pid: Int): Boolean {
+        if (!File("/proc/$pid").exists()) {
+            return false
+        }
+        return try {
+            File("/proc/$pid/cmdline").readText().contains(":jvm")
+        } catch (e: IOException) {
+            false
         }
     }
 
