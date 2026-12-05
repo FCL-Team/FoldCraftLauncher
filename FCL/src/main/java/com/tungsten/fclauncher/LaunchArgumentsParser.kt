@@ -10,8 +10,8 @@ import java.util.jar.JarFile
  * - 选项阶段止于首个非选项 token——即主类，其后全部是应用参数（含 '-' 开头者）；
  * - classpath 类选项（-cp/-classpath/--class-path，含 --class-path= 等号形式）后写覆盖，
  *   最终以 -Djava.class.path 传给 JVM（与 java launcher 自身做法一致）；
- * - 模块路径（-p/--module-path，含 = 形式）与 --upgrade-module-path 转
- *   -Djdk.module.path / -Djdk.module.upgrade.path 系统属性（java launcher 内部行为）；
+ * - 模块路径（-p/--module-path，含 = 形式）与 --upgrade-module-path 以 --module-path= 等
+ *   VM 选项原样传递（属性形式 -Djdk.module.path 模块系统不读取）；
  * - --add-modules/--limit-modules/--add-exports/--add-opens/--add-reads/--patch-module/
  *   --enable-native-access 为 JVM 认识的选项：分离形式合并为「选项=值」单 token 传递
  *   （JNI_CreateJavaVM 逐条解析 JavaVMOption，分离的「选项 + 值」是两条互不相干的

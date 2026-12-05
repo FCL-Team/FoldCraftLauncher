@@ -704,7 +704,7 @@ public class FCLauncher {
         }
     }
 
-    private static void launch(FCLConfig config, FCLBridge bridge, String task) throws IOException {
+    private static void launch(FCLConfig config, FCLBridge bridge, String task, boolean residentJvm) throws IOException {
         printTaskTitle(bridge, task + " Arguments");
         String libraryPath = getLibraryPath(config.getContext(), config.getJavaPath(), config.getRenderer().getPath(), config.getLwjglVersion());
         String[] args = rebaseArgs(config, libraryPath);
@@ -751,8 +751,9 @@ public class FCLauncher {
             exitCode = VMLauncher.runMainInExistingVM(classpath == null ? "" : classpath,
                     launchMainClass, appArgs);
         } else {
-            exitCode = VMLauncher.launchJVM(getJvmLibPath(config), vmArgs.toArray(new String[0]), launchMainClass, appArgs);
-            if (exitCode >= 0) {
+            exitCode = VMLauncher.launchJVM(getJvmLibPath(config), vmArgs.toArray(new String[0]), launchMainClass,
+                    appArgs, residentJvm);
+            if (residentJvm && exitCode >= 0) {
                 // JVM 创建成功，保留常驻；负值为创建失败（未创建），下阶段可重试。
                 // 创建后装配失败经 native 侧收敛为 1，同样落在此分支
                 hotSpotStarted = true;
@@ -775,7 +776,7 @@ public class FCLauncher {
     }
 
     public static FCLBridge launchMinecraft(FCLConfig config) {
-        FCLBridge bridge = launchProcess(config, FCLPath.LATEST_GAME_LOG, "Minecraft", true, true, true);
+        FCLBridge bridge = launchProcess(config, FCLPath.LATEST_GAME_LOG, "Minecraft", true, true, true, false);
         // 标志先落在 bridge 实例上：launch 线程无 Looper，不能在此触碰 CallbackBridge（类初始化含 Choreographer）
         bridge.setCleanroomActive(config.getInstalledModLoaders() != null
                 && config.getInstalledModLoaders().getInstallCleanroom());
@@ -783,14 +784,19 @@ public class FCLauncher {
     }
 
     public static FCLBridge launchJarExecutor(FCLConfig config) {
-        return launchProcess(config, "latest_jar_executor.log", "Jar Executor", true, false, false);
+        return launchProcess(config, "latest_jar_executor.log", "Jar Executor", true, false, false, false);
     }
 
     public static FCLBridge launchAPIInstaller(FCLConfig config) {
-        return launchProcess(config, "latest_api_installer.log", "API Installer", false, false, false);
+        return launchProcess(config, "latest_api_installer.log", "API Installer", false, false, false, true);
     }
 
-    private static FCLBridge launchProcess(FCLConfig config, String logName, String task, boolean render, boolean logModList, boolean highPriority) {
+    /**
+     * @param residentJvm main 返回后是否保留 JVM：安装器多阶段复用需常驻，
+     *                    游戏与 Jar 执行器按 java launcher 语义等非 daemon 线程结束
+     */
+    private static FCLBridge launchProcess(FCLConfig config, String logName, String task, boolean render,
+                                          boolean logModList, boolean highPriority, boolean residentJvm) {
 
         // initialize FCLBridge
         FCLBridge bridge = new FCLBridge();
@@ -818,7 +824,7 @@ public class FCLauncher {
                 bridge.chdir(config.getWorkingDir());
 
                 // launch
-                launch(config, bridge, task);
+                launch(config, bridge, task, residentJvm);
             } catch (IOException e) {
                 // 启动参数解析或运行环境装配失败：补发退出码，避免界面（游戏/Jar 执行器）
                 // 与安装器主进程一直等不到结束信号

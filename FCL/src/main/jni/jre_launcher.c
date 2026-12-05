@@ -27,7 +27,7 @@
 typedef jint (*JNI_CreateJavaVM_t)(JavaVM **, JNIEnv **, void *);
 
 // futex 初值 1=待命；hook 置 0 并 WAKE，waiter 从 WAIT 返回后取走退出码，
-// 处理完复位待命——同一进程内连续多轮 JVM（如 installer 多阶段）各轮共用该 waiter
+// 经 nominal_exit 结束整个进程
 static volatile uint32_t futex_word = 1;
 // hook（游戏 JVM 线程）写 / waiter 线程读，原子访问消除跨线程数据竞争
 static _Atomic int exit_info_code = 0;
@@ -37,12 +37,17 @@ static JavaVM *game_vm = NULL;
 
 static void *exit_waiter_thread(void *unused) {
     (void) unused;
-    while (true) {
-        while (syscall(SYS_futex, &futex_word, FUTEX_WAIT, 1, NULL) == -1 && errno == EINTR) {}
-        int code = exit_info_code;
-        futex_word = 1;
-        nominal_exit(code);
+    long result;
+    do {
+        result = syscall(SYS_futex, &futex_word, FUTEX_WAIT, 1, NULL);
+    } while (result == -1 && errno == EINTR);
+    // 返回 0=被唤醒，EAGAIN=hook 已抢先置 0；其余 errno 是等待本身失败而非退出信号，
+    // 不能当作退出码 0 上报
+    if (result == -1 && errno != EAGAIN) {
+        FCL_INTERNAL_LOG("futex wait failed: %s", strerror(errno));
+        _exit(1);
     }
+    nominal_exit(exit_info_code);
     return NULL;
 }
 
@@ -72,14 +77,29 @@ _Noreturn static void vm_exit_hook(jint code) {
     }
 }
 
-// JVM "abort" hook：JVM 致命错误（VM_error/os::abort）路径；外部 SIGABRT 也会被
-// JVM 信号处理汇聚到这里，与旧 abort_waiter 一样以原始信号值上报
+// JVM "abort" hook：JVM 致命错误（VM_error/os::abort）路径，与旧 abort_waiter 一样
+// 以原始信号值上报
 _Noreturn static void vm_abort_hook(void) {
     vm_exit_hook(SIGABRT);
 }
 
+// HotSpot 不接管 SIGABRT（只处理 SIGSEGV/SIGPIPE/SIGBUS/SIGILL/SIGFPE/SIGXFSZ），上方重置后
+// 它保持 SIG_DFL：native 库 abort() 等外部 SIGABRT 会绕过 abort hook 直接终止进程。
+// 补装 handler 汇入同一上报路径；JVM 自身的致命错误先经 abort hook 停车，不会走到这里
+static void external_abort_handler(int signal) {
+    vm_exit_hook(signal);
+}
+
+static void setup_abort_handler(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sigfillset(&sa.sa_mask);
+    sa.sa_handler = external_abort_handler;
+    sigaction(SIGABRT, &sa, NULL);
+}
+
 static jint launchJVM(JNIEnv *env, const char *jvmLibPath, char **vmArgs, int vmArgCount, const char *mainClass,
-                      char **appArgs, int appArgCount) {
+                      char **appArgs, int appArgCount, jboolean keepResident) {
     // Unset all signal handlers to create a good slate for JVM signal detection.
     // (原 JLI 路径行为保留)
     struct sigaction clean_sa;
@@ -94,6 +114,7 @@ static jint launchJVM(JNIEnv *env, const char *jvmLibPath, char **vmArgs, int vm
         sigaction(sigid, &clean_sa, NULL);
     }
     setup_exit_waiter();
+    setup_abort_handler();
 
     // 显式按路径 dlopen 目标 HotSpot：app 进程里 ART 已创建 VM 且导出同名
     // JNI_CreateJavaVM，若经 RTLD_DEFAULT 查符号会命中 ART 侧并返回 JNI_EEXIST(-5)
@@ -179,26 +200,34 @@ static jint launchJVM(JNIEnv *env, const char *jvmLibPath, char **vmArgs, int vm
     }
 
     (*gameEnv)->CallStaticVoidMethod(gameEnv, mainClazz, mainMethod, appArgsArray);
-    // System.exit 已被 vm_exit_hook 接管并停车；能走到这里说明 main 正常返回或抛了异常。
-    // JVM 不销毁：留给同进程后续阶段经 runMainInExistingVM 复用
+    // System.exit 已被 vm_exit_hook 接管并停车；能走到这里说明 main 正常返回或抛了异常
     jint exitCode = 0;
     if ((*gameEnv)->ExceptionCheck(gameEnv)) {
         (*gameEnv)->ExceptionDescribe(gameEnv);
         (*gameEnv)->ExceptionClear(gameEnv);
         exitCode = 1;
     }
+    if (keepResident) {
+        // JVM 不销毁：留给同进程后续阶段经 runMainInExistingVM 复用
+        return exitCode;
+    }
+    // 对齐 java launcher：main 返回后等待全部非 daemon 线程结束（GUI 程序的 main 通常在
+    // 显示窗口后即返回，工作在事件线程等非 daemon 线程上继续）。调用后本线程已脱离 JVM
+    game_vm = NULL;
+    (*gameVM)->DestroyJavaVM(gameVM);
     return exitCode;
 }
 
 /*
  * Class:     com_oracle_dalvik_VMLauncher
  * Method:    launchJVM
- * Signature: (Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;)I
+ * Signature: (Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Z)I
  */
 jint JNICALL
 Java_com_oracle_dalvik_VMLauncher_launchJVM(JNIEnv *env, jclass clazz, jstring jvmLibPath,
                                             jobjectArray vmArgsArray,
-                                            jstring mainClass, jobjectArray appArgsArray) {
+                                            jstring mainClass, jobjectArray appArgsArray,
+                                            jboolean keepResident) {
     if (jvmLibPath == NULL || vmArgsArray == NULL || mainClass == NULL || appArgsArray == NULL) {
         FCL_LOG("Args array null, returning");
         return -1; // JVM 未创建
@@ -219,7 +248,8 @@ Java_com_oracle_dalvik_VMLauncher_launchJVM(JNIEnv *env, jclass clazz, jstring j
 
     FCL_LOG("Done processing args");
 
-    jint res = launchJVM(env, jvmLibPathUtf, vmArgs, vmArgCount, mainClassUtf, appArgs, appArgCount);
+    jint res = launchJVM(env, jvmLibPathUtf, vmArgs, vmArgCount, mainClassUtf, appArgs, appArgCount,
+                         keepResident);
 
     FCL_LOG("Going to free args");
 
