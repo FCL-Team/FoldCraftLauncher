@@ -5,8 +5,10 @@ import com.tungsten.fclcore.mod.RemoteMod
 import com.tungsten.fclcore.mod.RemoteModRepository
 
 /**
- * 下载页搜索状态：挂 Activity 的 ViewModelStore，与 Activity 同生命周期。
+ * 下载页搜索状态：挂 Activity 的 ViewModelStore。
  *
+ * Activity 因配置变化重建时本 ViewModel 保留，其中的 adapter 缓存引用宿主 Activity，
+ * 需在宿主销毁时经 [releaseAdapters] 释放，其余字段均为可跨重建保留的数据。
  * 共享下载页在 5 个模式（Mod/整合包/资源包/世界/光影）间切换时，
  * 各模式的搜索条件与结果按页面 id 分别保存，切回时直接恢复，
  * 不重新搜索、不重新加载图片。
@@ -50,4 +52,13 @@ class DownloadSearchViewModel : ViewModel() {
     private val states = HashMap<Int, State>()
 
     fun getState(pageId: Int): State = states.getOrPut(pageId) { State() }
+
+    /**
+     * 丢弃各模式缓存的列表 adapter。adapter 持有宿主 Activity 与页面视图，
+     * 而 Activity 因配置变化重建时本 ViewModel 随 ViewModelStore 保留，不能继续持有已销毁的实例；
+     * 搜索结果仍保留，重建后的页面按结果重新创建 adapter。
+     */
+    fun releaseAdapters() {
+        states.values.forEach { it.adapter = null }
+    }
 }
