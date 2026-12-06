@@ -3,9 +3,12 @@ package com.tungsten.fclcore.mod
 import androidx.room.Room
 import com.tungsten.fcl.FCLApp
 import com.tungsten.fclauncher.utils.FCLPath
+import com.google.gson.JsonIOException
 import com.tungsten.fclcore.util.Logging.LOG
 import com.tungsten.fclcore.util.gson.JsonUtils
 import java.io.File
+import java.io.IOException
+import java.io.Writer
 import java.lang.reflect.Type
 import java.util.concurrent.Callable
 import java.util.logging.Level
@@ -72,7 +75,7 @@ object RemoteModCache {
         }
         val result = fetcher.call()
         try {
-            store(key, ttlMillis, if (result == null) null else JsonUtils.GSON.toJson(result, type))
+            store(key, ttlMillis, result, type)
         } catch (e: Exception) {
             LOG.log(Level.WARNING, "Failed to write mod cache entry: $key", e)
         }
@@ -98,11 +101,26 @@ object RemoteModCache {
 
     private class Hit(val value: Any?)
 
-    private fun store(key: String, ttl: Long, json: String?) {
-        if (json != null && json.length > MAX_ENTRY_BYTES) {
-            LOG.warning("Mod cache entry too large, skipped: $key")
-            return
+    /**
+     * 序列化 [result] 并写入缓存，result 为 null 写负缓存。
+     * 超过单条上限的条目在序列化中途即被丢弃，不生成完整字符串。
+     */
+    private fun <T> store(key: String, ttl: Long, result: T?, type: Type) {
+        val json: String?
+        if (result == null) {
+            json = null
+        } else {
+            val writer = BoundedWriter(MAX_ENTRY_BYTES.toInt())
+            try {
+                JsonUtils.GSON.toJson(result, type, writer)
+            } catch (e: JsonIOException) {
+                if (e.cause !is EntryTooLargeException) throw e
+                LOG.warning("Mod cache entry too large, skipped: $key")
+                return
+            }
+            json = writer.toString()
         }
+
         val d = db()
         val dao = d.modCacheDao()
         d.runInTransaction {
@@ -128,6 +146,43 @@ object RemoteModCache {
         }
         if (toDelete.isNotEmpty()) {
             dao.deleteKeys(toDelete)
+        }
+    }
+
+    /** 序列化输出超过单条上限 */
+    private class EntryTooLargeException : IOException()
+
+    /**
+     * 限长字符输出：累计长度将超过 [maxChars] 时抛出 [EntryTooLargeException] 中止写入。
+     */
+    private class BoundedWriter(private val maxChars: Int) : Writer() {
+        private val buffer = StringBuilder()
+
+        override fun write(c: Int) {
+            checkLength(1)
+            buffer.append(c.toChar())
+        }
+
+        override fun write(cbuf: CharArray, off: Int, len: Int) {
+            checkLength(len)
+            buffer.appendRange(cbuf, off, off + len)
+        }
+
+        override fun write(str: String, off: Int, len: Int) {
+            checkLength(len)
+            buffer.appendRange(str, off, off + len)
+        }
+
+        override fun flush() {
+        }
+
+        override fun close() {
+        }
+
+        override fun toString(): String = buffer.toString()
+
+        private fun checkLength(count: Int) {
+            if (buffer.length + count > maxChars) throw EntryTooLargeException()
         }
     }
 }
