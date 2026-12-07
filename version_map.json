@@ -1,20 +1,20 @@
 [
   {
     "type": "release",
-    "versionCode": 1350,
-    "versionName": "1.3.5.0",
-    "date": "2026.12.02",
+    "versionCode": 1351,
+    "versionName": "1.3.5.1",
+    "date": "2026.12.07",
     "description": [
       {
         "lang": "en",
-        "text": "(Translated from Chinese by AI)\n1. Added a new UI Scale option in launcher settings with six levels (75% / 100% / 125% / 150% / 175% / 200%); it overrides densityDpi to scale the launcher and in-game UI proportionally, applies immediately after switching, and leaves the display untouched at the default 100% (#2041)\n2. Optimized control layout loading and startup scanning: the new LayoutMetadataScanner scans layout files byte by byte and skips key data, so startup and list loading no longer get slower as layouts grow more complex (#2031)\n3. Optimized layout editing to save explicitly on demand, so loading or editing one layout no longer parses every other layout in the list and writes them all back to disk (#2031)\n4. Fixed opening launcher dialogs such as quick input or send key triggering the in-game pause: SDL focus now follows the activity's foreground state instead of window focus, so a dialog briefly stealing focus no longer forwards a focus loss (#2051)\n5. Fixed screenshots being stretched and cropped on the controller download page: each list item now uses an aspect-preserving layout, and Glide decoding is capped at 1280 with explicit downsampling (#2044)"
+        "text": "(Translated from Chinese by AI)\n1. Added a \"Swipe Sprint\" option to the direction control editor: an enable toggle, a sprint threshold and a sprint keycode. Pushing the rocker north past the threshold presses the configured key (left Ctrl by default) and keeps it until the stick leaves the trigger area, with a 10% hysteresis band to prevent flicker (#2035)\n2. Added preview thumbnails to the cape list in the Microsoft account skin page: each cape now shows its front-side texture in a card with the Active marker, and the texture is cached for the 3D preview\n3. Optimized the controller repository: the data source moved to the slim FCL-Controllers-Slim mirror (GitHub raw and a CNB mirror), icons and screenshots are now .webp, and uploads convert images to WebP automatically (icons capped at 512px, screenshots at 2048px)\n4. Fixed the launcher crashing when caching a huge mod version list: entries are now serialized through a length-limited writer and oversized ones are skipped before allocating the full string (#2075)\n5. Fixed opening the mod tab of the download page crashing after changing the UI scale or language: the list adapter cached in the Activity-scoped ViewModel no longer keeps a destroyed Activity, and search results are restored by rebuilding the list (#2065)\n6. Fixed 26.4-pre-3 failing to launch: JNA 5.19.1-mojang now loads natives as upstream 5.19.1 by stripping the -mojang suffix"
       },
       {
         "lang": "zh_CN",
-        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.新增：启动器设置新增「UI 缩放」，提供 75% / 100% / 125% / 150% / 175% / 200% 六档，按档位覆盖 densityDpi 等比缩放启动器与游戏内界面，切换后立即生效，默认 100% 保持系统原生显示 (#2041)\n2.优化：控制布局加载与启动扫描速度，新增 LayoutMetadataScanner 按字节扫描布局文件并跳过按键数据，启动与列表加载不再随布局复杂程度变慢 (#2031)\n3.优化：布局编辑改为显式按需保存，加载或编辑任意布局不再把列表内其余布局完整解析后写盘 (#2031)\n4.修复：打开快捷输入、发送键值等启动器弹窗会触发游戏暂停的问题，SDL 焦点改为跟随活动前后台状态，弹窗短暂抢焦点不再转发失焦 (#2051)\n5.修复：控件下载页截图被拉伸裁剪的问题，截图列表条目改用自适应宽高的布局，Glide 解码尺寸封顶 1280 并显式降采样 (#2044)"
+        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.新增：方向控件编辑页新增「上滑疾跑」，提供启用开关、疾跑阈值与疾跑键值。摇杆正北推杆超过阈值即按下设定按键（默认左 Ctrl），离开触发区后释放，并留 10% 滞回带防止临界抖动 (#2035)\n2.新增：微软账户皮肤管理页的披风列表改为带预览图的卡片，每条显示披风正面贴图缩略图与「选中」标记，贴图同时缓存供 3D 预览复用\n3.优化：控制器仓库迁移至 WebP 瘦身镜像（GitHub 的 FCL-Controllers-Slim 与 CNB 镜像），列表图标与截图改用 .webp，上传时自动转 WebP 压缩（图标长边 512、截图 2048）\n4.修复：加载超大模组版本列表时写缓存 OOM 导致启动器崩溃。缓存条目改为限长流式序列化，超过单条上限即中止并跳过，不再先拼出完整 JSON (#2075)\n5.修复：切换 UI 缩放或语言后打开下载页模组页签崩溃。Activity 重建时释放 ViewModel 中缓存的列表 adapter，搜索结果仍保留并在新页面重建列表 (#2065)\n6.修复：26.4-pre-3 因 JNA 版本号带 -mojang 后缀找不到 natives 而无法启动，现按原版 5.19.1 加载"
       }
     ],
-    "netdiskUrl": "https://pan.quark.cn/s/86531154be33",
-    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.0/FCL-release-1.3.5.0-all.apk"
+    "netdiskUrl": "https://pan.quark.cn/s/82c44978c19e",
+    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.1/FCL-release-1.3.5.1-all.apk"
   }
 ]
