@@ -198,6 +198,57 @@ public class DirectionEventData implements Cloneable, Observable {
         return lockThresholdProperty.get();
     }
 
+    /**
+     * 启用摇杆上滑疾跑：推杆到正北方向并超过疾跑阈值时按下疾跑键
+     */
+    private final BooleanProperty swipeSprintProperty = new SimpleBooleanProperty(this, "swipeSprint", false);
+
+    public BooleanProperty swipeSprintProperty() {
+        return swipeSprintProperty;
+    }
+
+    public void setSwipeSprint(boolean swipeSprint) {
+        swipeSprintProperty.set(swipeSprint);
+    }
+
+    public boolean isSwipeSprint() {
+        return swipeSprintProperty.get();
+    }
+
+    /**
+     * 上滑疾跑触发阈值（正北方向位移与最大位移之比 ×100，默认 80）
+     */
+    private final IntegerProperty sprintThresholdProperty = new SimpleIntegerProperty(this, "sprintThreshold", 80);
+
+    public IntegerProperty sprintThresholdProperty() {
+        return sprintThresholdProperty;
+    }
+
+    public void setSprintThreshold(int sprintThreshold) {
+        sprintThresholdProperty.set(sprintThreshold);
+    }
+
+    public int getSprintThreshold() {
+        return sprintThresholdProperty.get();
+    }
+
+    /**
+     * 上滑疾跑键值（默认左 Ctrl）
+     */
+    private final IntegerProperty sprintKeycodeProperty = new SimpleIntegerProperty(this, "sprintKeycode", FCLKeycodes.KEY_LEFTCTRL);
+
+    public IntegerProperty sprintKeycodeProperty() {
+        return sprintKeycodeProperty;
+    }
+
+    public void setSprintKeycode(int keycode) {
+        sprintKeycodeProperty.set(keycode);
+    }
+
+    public int getSprintKeycode() {
+        return sprintKeycodeProperty.get();
+    }
+
     public DirectionEventData() {
         addPropertyChangedListener(onInvalidating(this::invalidate));
     }
@@ -213,6 +264,9 @@ public class DirectionEventData implements Cloneable, Observable {
         deadZoneProperty.addListener(listener);
         canLockProperty.addListener(listener);
         lockThresholdProperty.addListener(listener);
+        swipeSprintProperty.addListener(listener);
+        sprintThresholdProperty.addListener(listener);
+        sprintKeycodeProperty.addListener(listener);
     }
 
     private ObservableHelper observableHelper = new ObservableHelper(this);
@@ -244,6 +298,9 @@ public class DirectionEventData implements Cloneable, Observable {
         data.setDeadZone(getDeadZone());
         data.setCanLock(isCanLock());
         data.setLockThreshold(getLockThreshold());
+        data.setSwipeSprint(isSwipeSprint());
+        data.setSprintThreshold(getSprintThreshold());
+        data.setSprintKeycode(getSprintKeycode());
         return data;
     }
 
@@ -263,6 +320,9 @@ public class DirectionEventData implements Cloneable, Observable {
             obj.addProperty("deadZone", src.getDeadZone());
             obj.addProperty("canLock", src.isCanLock());
             obj.addProperty("lockThreshold", src.getLockThreshold());
+            obj.addProperty("swipeSprint", src.isSwipeSprint());
+            obj.addProperty("sprintThreshold", src.getSprintThreshold());
+            obj.addProperty("sprintKeycode", src.getSprintKeycode());
 
             return obj;
         }
@@ -285,6 +345,9 @@ public class DirectionEventData implements Cloneable, Observable {
             data.setDeadZone(Optional.ofNullable(get(obj, "deadZone")).map(JsonElement::getAsInt).orElse(0));
             data.setCanLock(Optional.ofNullable(get(obj, "canLock")).map(JsonElement::getAsBoolean).orElse(false));
             data.setLockThreshold(Optional.ofNullable(get(obj, "lockThreshold")).map(JsonElement::getAsInt).orElse(30));
+            data.setSwipeSprint(Optional.ofNullable(get(obj, "swipeSprint")).map(JsonElement::getAsBoolean).orElse(false));
+            data.setSprintThreshold(Optional.ofNullable(get(obj, "sprintThreshold")).map(JsonElement::getAsInt).orElse(80));
+            data.setSprintKeycode(Optional.ofNullable(get(obj, "sprintKeycode")).map(JsonElement::getAsInt).orElse(FCLKeycodes.KEY_LEFTCTRL));
 
             return data;
         }

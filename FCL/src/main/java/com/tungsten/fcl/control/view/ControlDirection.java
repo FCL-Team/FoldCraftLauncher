@@ -489,6 +489,9 @@ public class ControlDirection extends RelativeLayout implements CustomView {
     private boolean lockArmed = false;
     private boolean forwardLocked = false;
 
+    // 上滑疾跑：推杆正北且位移超过疾跑阈值时按下疾跑键，离开条件后释放
+    private boolean sprintActive = false;
+
     // 编辑模式选中态与双角手柄缩放：手柄画在控件内角（命中区与视觉重合，仅手柄可缩放），选中框外扩间隔
     private static final float SELECT_GAP_DP = 4f;
     private static final float HANDLE_VISUAL_DP = 12f;
@@ -713,9 +716,12 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                             }
                         }
                         if (event.getActionMasked() == MotionEvent.ACTION_UP && lockArmed && !forwardLocked) {
-                            // 进入前进锁：保持方向键按下，杆体留在当前位置等待再次触摸解除
+                            // 进入前进锁：保持当时的推杆状态（方向键与激活中的疾跑键），杆体留在当前位置等待再次触摸解除
                             lockArmed = false;
                             forwardLocked = true;
+                            if (!sprintActive) {
+                                setSwipeSprintActive(false);
+                            }
                             applyRockerLockVisual(true);
                             break;
                         }
@@ -818,29 +824,55 @@ public class ControlDirection extends RelativeLayout implements CustomView {
         int maxDistance = (getSize() / 2) - (rockerSize / 2);
         Point centerPoint = new Point(getSize() / 2, getSize() / 2);
         Point touchPoint = new Point(x, y);
+        float lenX = touchPoint.x - centerPoint.x;
+        float lenY = touchPoint.y - centerPoint.y;
+        float ratio = (float) Math.sqrt(lenX * lenX + lenY * lenY) / maxDistance * 100;
         // 死区：位移比例不足视为未推动，杆体回中并释放全部方向
         int deadZone = getData().getEvent().getDeadZone();
-        if (deadZone > 0) {
-            float lenX = touchPoint.x - centerPoint.x;
-            float lenY = touchPoint.y - centerPoint.y;
-            float ratio = (float) Math.sqrt(lenX * lenX + lenY * lenY) / maxDistance * 100;
-            if (ratio < deadZone) {
-                lockArmed = false;
-                resetRockerToCenter();
-                return;
-            }
+        if (deadZone > 0 && ratio < deadZone) {
+            lockArmed = false;
+            setSwipeSprintActive(false);
+            resetRockerToCenter();
+            return;
         }
         Point position = getRockerPositionPoint(centerPoint, touchPoint, maxDistance);
         rocker.setX(position.x - (float) (rockerSize / 2));
         rocker.setY(position.y - (float) (rockerSize / 2));
         // 前进锁武装判定：正北方向且位移达到阈值
         if (getData().getEvent().isCanLock()) {
-            float lenX = touchPoint.x - centerPoint.x;
-            float lenY = touchPoint.y - centerPoint.y;
-            float ratio = (float) Math.sqrt(lenX * lenX + lenY * lenY) / maxDistance * 100;
             lockArmed = tempDirection == Direction.DIRECTION_UP && ratio >= getData().getEvent().getLockThreshold();
         } else {
             lockArmed = false;
+        }
+        // 上滑疾跑判定：正北方向且位移达到阈值
+        updateSwipeSprint(ratio);
+    }
+
+    /**
+     * 上滑疾跑：正北方向位移达到阈值时按下疾跑键；
+     * 触发后留 10% 滞回带（但不低于死区），防止临界位置反复触发按键抖动
+     */
+    private void updateSwipeSprint(float ratio) {
+        DirectionEventData event = getData().getEvent();
+        boolean active;
+        if (!event.isSwipeSprint()) {
+            active = false;
+        } else if (sprintActive) {
+            active = tempDirection == Direction.DIRECTION_UP
+                    && ratio >= Math.max(event.getSprintThreshold() - 10, event.getDeadZone());
+        } else {
+            active = tempDirection == Direction.DIRECTION_UP && ratio >= event.getSprintThreshold();
+        }
+        setSwipeSprintActive(active);
+    }
+
+    private void setSwipeSprintActive(boolean active) {
+        if (sprintActive == active) {
+            return;
+        }
+        sprintActive = active;
+        if (menu != null) {
+            menu.getInput().sendKeyEvent(getData().getEvent().getSprintKeycode(), active);
         }
     }
 
@@ -1021,6 +1053,7 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                 forwardLocked = false;
                 applyRockerLockVisual(false);
             }
+            setSwipeSprintActive(false);
             if (menu != null) {
                 for (Integer code : getData().getEvent().upKeycodeList()) {
                     menu.getInput().sendKeyEvent(code, false);

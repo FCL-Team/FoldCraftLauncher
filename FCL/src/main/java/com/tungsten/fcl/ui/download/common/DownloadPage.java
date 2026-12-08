@@ -549,8 +549,21 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
                         // 任务被取消（重新搜索/切换模式发起了新任务）：不改变界面状态
                         return;
                     }
-                    setLoading(false);
                     searchState.loading = false;
+                    // 宿主 Activity 已销毁（切换缩放/语言重建后在途回调落地）：旧页面视图不可再驱动，
+                    // 仅保存结果供重建后的页面恢复
+                    if (getActivity().isDestroyed() || getActivity().isFinishing()) {
+                        if (exception == null) {
+                            searchState.result = outcome.mods();
+                            searchState.pageCount = pageCount.get();
+                        } else {
+                            searchState.failed = true;
+                            searchState.result = null;
+                            searchState.pageCount = -1;
+                        }
+                        return;
+                    }
+                    setLoading(false);
                     if (exception == null) {
                         // 保存搜索结果与 adapter，切回该模式时直接恢复显示
                         searchState.failed = false;

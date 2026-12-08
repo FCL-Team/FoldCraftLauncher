@@ -391,6 +391,9 @@
     <string name="edit_direction_event_dead_zone">摇杆死区</string>
     <string name="edit_direction_event_can_lock">前进锁</string>
     <string name="edit_direction_event_lock_threshold">锁定阈值</string>
+    <string name="edit_direction_event_swipe_sprint">上滑疾跑（仅摇杆样式）</string>
+    <string name="edit_direction_event_sprint_threshold">疾跑阈值</string>
+    <string name="edit_direction_event_sprint_keycode">疾跑键值</string>
     <string name="edit_direction_event_follow_fix">固定的</string>
     <string name="edit_direction_event_follow_center">中心部位跟随手指</string>
     <string name="edit_direction_event_follow_always">完全跟随手指</string>

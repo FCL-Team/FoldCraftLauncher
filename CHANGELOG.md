@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.3.5.1] - 2026-12-07
+
+### 中文
+
+#### ✨ 新功能
+
+1. **摇杆上滑疾跑 (#2035)**：方向控件编辑页（`EditDirectionDetails` / `view_edit_direction_event.xml`）新增「上滑疾跑（仅摇杆样式）」开关、疾跑阈值滑块（10%~100%，默认 80%）与疾跑键值选择（默认左 Ctrl）。`DirectionEventData` 新增 `swipeSprint` / `sprintThreshold` / `sprintKeycode` 三个字段，接入 `clone()`、`toJson` 与 `fromJson`，旧布局缺少这些字段时回退默认值。`ControlDirection.setRockerPosition` 每次推杆都按「触点位移 / 最大位移 × 100」算出比例，`updateSwipeSprint` 在推杆方向为 `DIRECTION_UP` 且比例达到阈值时触发；触发后阈值下探 10%（不低于死区）形成滞回带，避免临界位置反复按下 / 释放；只有状态真正变化时才经 `menu.getInput().sendKeyEvent` 发送按键。杆体回中、死区判定与释放全部方向时都会复位疾跑键，前进锁保持触发时的疾跑状态。
+2. **微软账户皮肤管理页披风预览图**：披风列表由纯文字 `FCLButton` 改为 inflate `item_account_cape.xml` 的卡片（`FCLImageView` 预览、名称与「选中」标记），选中项经 `applySelectableItemStyle` 高亮。新增 `fetchCapeTexture` 以 8 秒超时下载披风贴图并缓存进 `ConcurrentHashMap`，列表缩略图与激活后的 3D 预览共用同一份位图；`cropCapeFront` 按标准 64×32 贴图的 (1,1) 起点、10×16 区域截取正面，非标准尺寸按比例换算。缩略图以 `BitmapDrawable` 并关闭 `isFilterBitmap` 显示，避免像素画放大发虚；文字颜色取 `ThemeEngine.getSystemAutoTint`，状态文字叠加 60% 透明度。
+
+#### ⚡ 优化
+
+1. **控制器仓库迁移至 WebP 瘦身镜像**：数据源从 `FCL-Controllers` 换为 `FCL-Controllers-Slim`（`ControllerRepoPage.CONTROLLER_GITHUB` 指向 GitHub raw，CNB 镜像由 `repo.miawa.cn/fcl_controllers/` 改为 `https://cnb.cool/fcl-mirror/FCL-Controllers/-/git/raw/main/`）。列表图标、下载页图标与截图改为 `icon.webp` / `NN.webp`；`ControllerUploadPage` 新增 `convertToWebp`，先用 `inJustDecodeBounds` 预读尺寸、以 2 的幂 `inSampleSize` 预降采样，再按长边缩放（图标 512、截图 2048）并以质量 80 编码，Android 11 起用 `WEBP_LOSSY`。
+
+#### 🐛 修复
+
+1. **加载超大模组版本列表时写缓存 OOM 崩溃 (#2075)**：`RemoteModCache.store` 此前先 `GSON.toJson` 生成整份 JSON 字符串，之后才比较单条上限（2MB），超大条目在被丢弃前已付出完整字符串与 StringBuilder 扩容副本的内存代价；`OutOfMemoryError` 属于 `Error`，绕过 `getOrFetch` 的 `catch (Exception)`，直接让启动器崩溃。现改为把结果直接序列化进限长 `BoundedWriter`，累计长度超过上限即抛 `EntryTooLargeException` 中止序列化，Gson 包装成 `JsonIOException` 后识别 cause、记录日志并跳过该条目，不再生成完整字符串；负缓存路径不变。
+2. **切换 UI 缩放或语言后打开下载页模组页签崩溃 (#2065)**：下载页搜索状态挂在 Activity 作用域的 `DownloadSearchViewModel`，Activity 因配置变化重建时 ViewModel 保留，其中的列表 adapter 仍引用已销毁的旧 Activity 和页面视图，新页面恢复搜索结果复用它，Glide 加载图标时抛 `You cannot start a load for a destroyed activity`。`DownloadSearchViewModel` 新增 `releaseAdapters()`（遍历各模式状态清空 adapter），`MainActivity.onDestroy` 在 `isChangingConfigurations` 时调用；`DownloadPage` 的搜索回调在宿主 `isDestroyed()` / `isFinishing()` 时只保存结果与页数（失败时记录失败状态），不再创建 adapter 或驱动旧页面视图，搜索结果本身仍跨重建保留。
+3. **26.4-pre-3 启动找不到 JNA natives**：26.4-pre-3 起 Mojang 改用自编译的 JNA，依赖版本号为 `5.19.1-mojang`，`LauncherHelper` 直接拿该字符串当版本号去匹配内置 natives，路径对不上导致启动失败。现解析 `net.java.dev.jna:jna:` 依赖时用 `substringBefore('-')` 去掉后缀，按上游 `5.19.1` 加载（其 Android 端 so 与上游一致）。
+
+### English
+
+#### ✨ New Features
+
+1. **Swipe sprint on the direction rocker (#2035)**: The direction control editor (`EditDirectionDetails` / `view_edit_direction_event.xml`) gained a "Swipe Sprint (Only for rocker style)" toggle, a sprint threshold slider (10%~100%, default 80%) and a sprint keycode picker (left Ctrl by default). `DirectionEventData` gained `swipeSprint` / `sprintThreshold` / `sprintKeycode`, wired into `clone()`, `toJson` and `fromJson`, with missing fields in older layouts falling back to the defaults. `ControlDirection.setRockerPosition` computes the push ratio as "touch displacement / max displacement x 100" on every move, and `updateSwipeSprint` triggers when the push direction is `DIRECTION_UP` and the ratio reaches the threshold; once active the threshold drops by 10% (but not below the dead zone) to form a hysteresis band, so a position on the edge does not press and release the key repeatedly, and the key is only sent through `menu.getInput().sendKeyEvent` when the state actually changes. Centering the rocker, falling into the dead zone and releasing all directions reset the sprint key, while the forward lock keeps the sprint state it was triggered with.
+2. **Cape previews in the Microsoft account skin page**: The cape list changed from text-only `FCLButton`s to cards inflated from `item_account_cape.xml` (an `FCLImageView` preview, the name and the Active marker), with the selected item highlighted through `applySelectableItemStyle`. A new `fetchCapeTexture` downloads the cape texture with an 8-second timeout and caches it in a `ConcurrentHashMap`, shared by the list thumbnails and the 3D preview after activation; `cropCapeFront` crops the front side from (1,1) with a size of 10x16 on the standard 64x32 texture, scaled proportionally for non-standard sizes. Thumbnails are shown through a `BitmapDrawable` with `isFilterBitmap` disabled so the pixel art does not blur when enlarged; text color comes from `ThemeEngine.getSystemAutoTint` and the state text is drawn at 60% alpha.
+
+#### ⚡ Improvements
+
+1. **Controller repository moved to WebP slimming mirrors**: The data source changed from `FCL-Controllers` to `FCL-Controllers-Slim` (`ControllerRepoPage.CONTROLLER_GITHUB` now points to GitHub raw, and the CNB mirror changed from `repo.miawa.cn/fcl_controllers/` to `https://cnb.cool/fcl-mirror/FCL-Controllers/-/git/raw/main/`). List icons, download page icons and screenshots now use `icon.webp` / `NN.webp`; `ControllerUploadPage` gained `convertToWebp`, which reads the size with `inJustDecodeBounds`, pre-downsamples with a power-of-two `inSampleSize`, scales to the longest-side cap (512 for icons, 2048 for screenshots) and encodes at quality 80, using `WEBP_LOSSY` on Android 11 and above.
+
+#### 🐛 Bug Fixes
+
+1. **OOM crash when caching a huge mod version list (#2075)**: `RemoteModCache.store` used to run `GSON.toJson` to build the whole JSON string first and only then compare it against the per-entry cap (2MB), so an oversized entry already paid for the complete string plus the StringBuilder's grown copy before being dropped; `OutOfMemoryError` is an `Error` and bypassed the `catch (Exception)` in `getOrFetch`, crashing the launcher directly. The result is now serialized straight into a length-limited `BoundedWriter`, which throws `EntryTooLargeException` to abort serialization once the accumulated length exceeds the cap; Gson wraps it into `JsonIOException`, whose cause is recognized so the entry is logged and skipped without ever building the full string. The negative-cache path is unchanged.
+2. **Crash opening the download page mod tab after changing the UI scale or language (#2065)**: The download page search state lives in the Activity-scoped `DownloadSearchViewModel`; when the Activity is recreated for a configuration change the ViewModel survives, and its cached list adapter still referenced the destroyed Activity and its page views, so a new page restoring the search results reused it and Glide threw `You cannot start a load for a destroyed activity` while loading icons. `DownloadSearchViewModel` gained `releaseAdapters()` (clearing the adapter of every mode's state), called from `MainActivity.onDestroy` when `isChangingConfigurations`; the `DownloadPage` search callback now, when the host is `isDestroyed()` / `isFinishing()`, only stores the results and page count (recording the failure state on error) instead of creating an adapter or driving the old page views. The search results themselves still survive the recreation.
+3. **26.4-pre-3 failing to find the JNA natives at launch**: Since 26.4-pre-3 Mojang ships its own JNA build with the dependency version `5.19.1-mojang`, and `LauncherHelper` used that string as the version to match the bundled natives, so the path did not exist and the launch failed. Parsing `net.java.dev.jna:jna:` now strips the suffix with `substringBefore('-')` and loads upstream `5.19.1`, whose Android shared objects are identical to upstream.
+
 ## [1.3.5.0] - 2026-12-02
 
 ### 中文

@@ -47,7 +47,7 @@ class ControllerListAdapter(
             )
         }
         binding.icon.setImageDrawable(null)
-        val iconUrl = repoUrl + "repo_json/" + index.id + "/icon.png"
+        val iconUrl = repoUrl + "repo_json/" + index.id + "/icon.webp"
         Glide.with(context).load(iconUrl).into(binding.icon)
         binding.version.text = index.name
         val categories: MutableList<String?> = ControllerCategory.getLocaledCategories(
