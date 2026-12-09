@@ -97,7 +97,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             mOp = operation;
             mUuid = uuid;
             mDelayMs = delayMs;
-        }
+        }        
 
         private GattOperation(BluetoothGatt gatt, GattOperation.Operation operation, UUID uuid, byte[] value) {
             mGatt = gatt;
@@ -522,7 +522,7 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
                     finalThis.queueGattOperation(retry);
                 }
             }
-        }, 1000);
+        }, 1000);            
     }
 
     void writeCharacteristic(UUID uuid, byte[] value) {
@@ -547,10 +547,15 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             mIsConnected = true;
             // Run directly, without GattOperation
             if (!isRegistered()) {
+                final BluetoothGatt gatt = g;
                 mHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        mGatt.discoverServices();
+                        if (mManager == null) {
+                            // We've been shut down
+                            return;
+                        }
+                        gatt.discoverServices();
                     }
                 });
             }
@@ -832,3 +837,4 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
     }
 
 }
+
