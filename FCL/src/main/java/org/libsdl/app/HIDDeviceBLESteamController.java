@@ -547,10 +547,15 @@ class HIDDeviceBLESteamController extends BluetoothGattCallback implements HIDDe
             mIsConnected = true;
             // Run directly, without GattOperation
             if (!isRegistered()) {
+                final BluetoothGatt gatt = g;
                 mHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        mGatt.discoverServices();
+                        if (mManager == null) {
+                            // 管理器已关闭，不再发起服务发现
+                            return;
+                        }
+                        gatt.discoverServices();
                     }
                 });
             }

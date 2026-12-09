@@ -116,7 +116,7 @@ object SdlBridge {
         inputManager.registerInputDeviceListener(listener, null)
     }
 
-    /** 设备变化同步：移除事件查不到设备信息，须无条件同步；新增设备先过滤掉非手柄类 */
+    /** 设备变化同步：移除事件走精准移除，新增/变更走全量枚举 */
     private fun syncInputDevices(action: String, deviceId: Int) {
         // SDL 原生未加载时无法同步，仅靠游戏启动时 setupJNI 的枚举兜底
         if (!sdlEnabled) return
@@ -124,6 +124,11 @@ object SdlBridge {
         if (device != null && !device.isGamepadDevice()) return
 
         Logging.LOG.info("SDL: Input device $action: ${device?.descriptor ?: deviceId}")
+        // 断开的设备查不到 InputDevice，全量重扫依赖轮询兜底；这里按 id 精准移除，
+        // 移除失败（native 未就绪等）时回退全量枚举
+        if (action == "removed" && SDLControllerManager.removeInputDeviceSafely(action, deviceId)) {
+            return
+        }
         SDLControllerManager.pollInputDevicesSafely(action)
     }
 
