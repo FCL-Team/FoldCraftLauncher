@@ -41,11 +41,15 @@ SDL_Window *SDL_GetWindowFromID(uint32_t id);
 
 bool SDL_GL_SetAttribute(int attr, int value);
 
+bool SDL_GL_GetAttribute(int attr, int *value);
+
 void *SDL_LoadObject(const char *path);
 
 void SDL_UnloadObject(void *handle);
 
 void *SDL_LoadFunction(void *handle, const char *name);
+
+void *SDL_EGL_GetProcAddress(const char *proc);
 
 SDL_Window *SDL_CreateWindow(const char *title, int w, int h, uint32_t flags);
 
@@ -66,12 +70,14 @@ DECL_DLSYM(SDL_GetError);
 DECL_DLSYM(SDL_GetWindowFromEvent)
 DECL_DLSYM(SDL_GetWindowFromID)
 DECL_DLSYM(SDL_GL_SetAttribute)
+DECL_DLSYM(SDL_GL_GetAttribute)
 DECL_DLSYM(SDL_LoadObject)
 DECL_DLSYM(SDL_UnloadObject)
 DECL_DLSYM(SDL_LoadFunction)
 DECL_DLSYM(SDL_CreateWindow)
 DECL_DLSYM(SDL_CreateWindowWithProperties)
 DECL_DLSYM(SDL_DestroyWindow)
+DECL_DLSYM(SDL_EGL_GetProcAddress)
 
 typedef void *EGLDisplay;
 typedef void *EGLConfig;
@@ -87,15 +93,23 @@ typedef void *(*eglCreateContext_t)(EGLDisplay dpy, EGLConfig config, void *shar
 
 typedef EGLBoolean (*eglSwapBuffers_t)(EGLDisplay dpy, void *surface);
 
-// EGL 常量（EGL/egl.h），避免引入完整 EGL 头
+// EGL 常量（EGL/egl.h、EGL/eglext.h），避免引入完整 EGL 头
 #define EGL_NONE              0x3038
 #define EGL_RENDERABLE_TYPE   0x3040
 #define EGL_OPENGL_BIT        0x0008
 #define EGL_OPENGL_ES2_BIT    0x0004
 #define EGL_OPENGL_ES3_BIT    0x0040
 #define EGL_CONTEXT_CLIENT_VERSION    0x3098
-#define EGL_CONTEXT_MAJOR_VERSION_KHR 0x30FB
-#define EGL_CONTEXT_MINOR_VERSION_KHR 0x30FC
+#define EGL_CONTEXT_MAJOR_VERSION_KHR 0x3098  // 与 CLIENT_VERSION 同值
+#define EGL_CONTEXT_MINOR_VERSION_KHR 0x30FB
+
+// SDL_GL_* 属性（SDL_video.h），避免引入完整 SDL 头
+#define SDL_GL_CONTEXT_MAJOR_VERSION 17
+#define SDL_GL_CONTEXT_MINOR_VERSION 18
+#define SDL_GL_CONTEXT_FLAGS 19
+#define SDL_GL_CONTEXT_PROFILE_MASK 20
+#define SDL_GL_CONTEXT_PROFILE_ES 0x0004
+#define SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG 0x0002
 
 
 
@@ -136,8 +150,8 @@ static SDL_Window *custom_SDL_GetWindowFromID_Func(uint32_t id) {
 // --- 移动渲染器（ES 实现）下 SDL 创建 GL 上下文的宿主 EGL 兼容 ---
 
 // 部分宿主 libEGL 不接受 RENDERABLE_TYPE 携带 ES3_BIT/OPENGL_BIT 的请求。
-// 统一归一化为 ES2_BIT 以放宽 config 匹配；实际上下文版本由后续的
-// EGL_CONTEXT_CLIENT_VERSION 决定，不受影响。
+// 归一化为 ES2_BIT 仅用于首选 config 匹配失败后的兼容重试；
+// 实际上下文版本由后续的 CLIENT_VERSION 决定，不受影响。
 static EGLBoolean normalizeEglChooseConfigList(const EGLint *attrib_list, EGLint *fixed, int cap) {
     if (attrib_list == NULL) return 0;
     int n = 0;
@@ -164,101 +178,174 @@ static EGLBoolean normalizeEglChooseConfigList(const EGLint *attrib_list, EGLint
 }
 
 // 部分宿主 libEGL 不识别 EGL_CONTEXT_MAJOR/MINOR_VERSION_KHR，
-// 属性表携带即报 EGL_BAD_ATTRIBUTE。此处将其剔除，仅保留 CLIENT_VERSION：
-// 对 "≥3.0" 类请求，驱动本就返回其支持的最高 3.x 版本，语义不变。
+// 属性表携带即报 EGL_BAD_ATTRIBUTE。此处将其剔除，并在 ES 语义下
+// 以 EGL_CONTEXT_CLIENT_VERSION 还原主版本；驱动对 "≥3.0" 类请求
+// 返回其支持的最高 3.x，语义不变。
 // 返回请求的主版本号供降级重试使用（无版本属性时为 0）。
-static int normalizeEglContextAttribs(const EGLint *attrib_list, EGLint *fixed, int cap) {
+static int normalizeEglContextAttribs(const EGLint *attrib_list, EGLint *fixed, int cap,
+                                      bool esSemantics) {
     int version = 0;
     if (attrib_list == NULL) return 0;
     int n = 0;
     for (int i = 0; n < cap - 2; i += 2) {
         EGLint attr = attrib_list[i];
         EGLint val = attrib_list[i + 1];
-        if (attr == EGL_NONE) {
-            fixed[n] = EGL_NONE;
-            fixed[n + 1] = 0;
-            n += 2;
-            break;
-        }
+        if (attr == EGL_NONE) break;
+        // MAJOR 与 CLIENT_VERSION 同值，统一记录主版本后剔除
         if (attr == EGL_CONTEXT_MAJOR_VERSION_KHR) {
-            // 版本信息并入 CLIENT_VERSION 后丢弃本项
             if (version == 0) version = val;
             continue;
         }
         if (attr == EGL_CONTEXT_MINOR_VERSION_KHR) continue;
-        if (attr == EGL_CONTEXT_CLIENT_VERSION && version == 0) version = val;
         fixed[n] = attr;
         fixed[n + 1] = val;
         n += 2;
     }
+    // ES 上下文以 CLIENT_VERSION 表达主版本；桌面 GL 的 MAJOR/MINOR 不在此重建
+    if (esSemantics && version > 0) {
+        if (n >= cap - 2) return 0;
+        fixed[n++] = EGL_CONTEXT_CLIENT_VERSION;
+        fixed[n++] = version;
+    }
+    if (n >= cap - 2) return 0;
+    fixed[n++] = EGL_NONE;
+    fixed[n++] = 0;
     return version;
 }
 
+static bool isMobileGluesEgl(void) {
+    const char *egl = getenv("POJAVEXEC_EGL");
+    if (egl == NULL) return false;
+    const char *base = strrchr(egl, '/');
+    return strcmp(base != NULL ? base + 1 : egl, "libmobileglues.so") == 0;
+}
+
+// GLES 兼容仅用于移动 ES 渲染器；桌面 GL、OSMesa 与 VirGL 保持原始请求
+static bool sdlGlesCompatEnabled(void) {
+    const char *renderer = getenv("POJAV_RENDERER");
+    if (renderer == NULL) return isMobileGluesEgl();
+    if (strstr(renderer, "desktopgl") != NULL) return false;
+    if (strncmp(renderer, "gallium_", 8) == 0) return false;
+    if (strcmp(renderer, "custom_gallium") == 0 || strcmp(renderer, "vulkan_zink") == 0) return false;
+    if (strncmp(renderer, "opengles", 8) == 0) return true;
+    return isMobileGluesEgl();
+}
+
+// 渲染器声明的 ES 主版本（LIBGL_ES），失败兜底时避免把 ES3 后端降为 ES2
+static int sdlGlesMajorVersion(void) {
+    const char *value = getenv("LIBGL_ES");
+    int version = value != NULL ? (int) strtol(value, NULL, 0) : 2;
+    return version >= 2 && version <= 3 ? version : 2;
+}
+
+// forceEglProfileEs 已为 SDL 请求注入 ES profile
+static bool sForcedEsProfile = false;
+
 // --- SDL 的 EGL 函数解析接管 ---
-// SDL 经 SDL_LoadFunction 取得 EGL 函数指针后直接调用（不走 PLT），
-// 故在其解析 eglChooseConfig/eglCreateContext 时注入代理，
-// 使上述归一化对所有调用路径生效。
+// SDL 经 SDL_LoadFunction / SDL_EGL_GetProcAddress 取得 EGL 函数指针后直接调用
+// （不走 PLT），故在解析出口注入代理，使上述归一化对所有调用路径生效。
 static eglChooseConfig_t sOrigEglChooseConfig = NULL;
 static eglCreateContext_t sOrigEglCreateContext = NULL;
 static eglSwapBuffers_t sOrigEglSwapBuffers = NULL;
 
 static void *
 proxyEglCreateContext(EGLDisplay dpy, EGLConfig config, void *share, const EGLint *attrib_list) {
-    EGLint fixed[64];
-    const EGLint *use_list = attrib_list;
-    int version = normalizeEglContextAttribs(attrib_list, fixed, 64);
-    if (version > 0) use_list = fixed;
-
-    void *ctx = sOrigEglCreateContext(dpy, config, share, use_list);
-    if (ctx == NULL && version > 2) {
-        // ES3 上下文创建失败时的降级重试
-        LOG_TO_W("SDL_Hook: eglCreateContext failed with CV=%d, retrying with CV=2", version);
-        EGLint es2[3] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
-        ctx = sOrigEglCreateContext(dpy, config, share, es2);
+    if (sOrigEglCreateContext == NULL) {
+        LOG_TO_E("SDL_Hook: eglCreateContext was not resolved");
+        return NULL;
     }
-    return ctx;
+    // 原始请求优先，保留游戏与渲染器声明的属性语义
+    void *ctx = sOrigEglCreateContext(dpy, config, share, attrib_list);
+    if (ctx != NULL || !sdlGlesCompatEnabled()) return ctx;
+
+    bool esSemantics = sForcedEsProfile;
+    EGLint fixed[64];
+    int version = normalizeEglContextAttribs(attrib_list, fixed, 64, esSemantics);
+    if (version == 0) return ctx;
+
+    // 宿主拒绝 KHR 版本属性时，剔除后以 CLIENT_VERSION 重试
+    LOG_TO_W("SDL_Hook: retrying eglCreateContext without KHR version attrs (CV=%d)", version);
+    ctx = sOrigEglCreateContext(dpy, config, share, fixed);
+    if (ctx != NULL || !esSemantics || version <= 2) return ctx;
+
+    // 最后仅保留当前渲染器的 ES 主版本，避免 ES3 后端降为 ES2
+    int fallbackVersion = sdlGlesMajorVersion();
+    LOG_TO_W("SDL_Hook: retrying eglCreateContext with renderer ES version CV=%d after CV=%d failed",
+             fallbackVersion, version);
+    EGLint fallback[3] = {EGL_CONTEXT_CLIENT_VERSION, fallbackVersion, EGL_NONE};
+    return sOrigEglCreateContext(dpy, config, share, fallback);
 }
 
 static EGLBoolean
 proxyEglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list, EGLConfig *configs,
                      EGLint config_size, EGLint *num_config) {
-    // 归一化 RENDERABLE_TYPE 后转发（见 normalizeEglChooseConfigList）
-    EGLint fixed[64];
-    const EGLint *use_list = attrib_list;
-    if (normalizeEglChooseConfigList(attrib_list, fixed, 64)) {
-        use_list = fixed;
+    if (sOrigEglChooseConfig == NULL) {
+        LOG_TO_E("SDL_Hook: eglChooseConfig was not resolved");
+        return 0;
     }
-    return sOrigEglChooseConfig(dpy, use_list, configs, config_size, num_config);
+    // 原始请求优先；匹配失败时才归一化 RENDERABLE_TYPE 重试
+    EGLBoolean result = sOrigEglChooseConfig(dpy, attrib_list, configs, config_size, num_config);
+    if (result && num_config != NULL && *num_config > 0) return result;
+    if (!sdlGlesCompatEnabled()) return result;
+
+    // 兼容重试：放宽 config 匹配（见 normalizeEglChooseConfigList）
+    EGLint fixed[64];
+    if (!normalizeEglChooseConfigList(attrib_list, fixed, 64)) return result;
+    EGLint fallbackCount = 0;
+    EGLBoolean fallbackResult = sOrigEglChooseConfig(dpy, fixed, configs, config_size,
+                                                     &fallbackCount);
+    if (fallbackResult && num_config != NULL) *num_config = fallbackCount;
+    LOG_TO_W("SDL_Hook: eglChooseConfig compatibility fallback result=%d count=%d",
+             fallbackResult, fallbackCount);
+    return fallbackResult;
 }
 
 static EGLBoolean proxyEglSwapBuffers(EGLDisplay dpy, void *surface) {
+    if (sOrigEglSwapBuffers == NULL) return 0;
     calculateFPS();
     return sOrigEglSwapBuffers(dpy, surface);
 }
 
-// 接管 SDL 的 EGL 函数解析，注入上述代理
+// bytehook 与 dlsym 两条解析路径共用 EGL 代理注入
+static void *injectEglProxy(const char *name, void *resolved) {
+    if (name == NULL) return resolved;
+    if (strcmp(name, "eglChooseConfig") == 0) {
+        if (resolved != NULL && sOrigEglChooseConfig == NULL) {
+            sOrigEglChooseConfig = (eglChooseConfig_t) resolved;
+        }
+        if (sOrigEglChooseConfig != NULL && resolved != (void *) proxyEglChooseConfig) {
+            resolved = (void *) proxyEglChooseConfig;
+        }
+    } else if (strcmp(name, "eglCreateContext") == 0) {
+        if (resolved != NULL && sOrigEglCreateContext == NULL) {
+            sOrigEglCreateContext = (eglCreateContext_t) resolved;
+        }
+        if (sOrigEglCreateContext != NULL && resolved != (void *) proxyEglCreateContext) {
+            resolved = (void *) proxyEglCreateContext;
+        }
+    } else if (strcmp(name, "eglSwapBuffers") == 0) {
+        if (resolved != NULL && sOrigEglSwapBuffers == NULL) {
+            sOrigEglSwapBuffers = (eglSwapBuffers_t) resolved;
+        }
+        if (sOrigEglSwapBuffers != NULL && resolved != (void *) proxyEglSwapBuffers) {
+            resolved = (void *) proxyEglSwapBuffers;
+        }
+    }
+    return resolved;
+}
+
+// SDL_LoadFunction 解析出的 EGL 函数统一经过兼容代理
 static void *custom_SDL_LoadFunction_Func(void *handle, const char *name) {
     void *r = BYTEHOOK_CALL_PREV(custom_SDL_LoadFunction_Func, SDL_LoadFunction_t, handle, name);
     BYTEHOOK_POP_STACK();
-    if (name != NULL) {
-        if (strcmp(name, "eglChooseConfig") == 0) {
-            if (sOrigEglChooseConfig == NULL && r != NULL) {
-                sOrigEglChooseConfig = (eglChooseConfig_t) r;
-            }
-            r = (void *) proxyEglChooseConfig;
-        } else if (strcmp(name, "eglCreateContext") == 0) {
-            if (sOrigEglCreateContext == NULL && r != NULL) {
-                sOrigEglCreateContext = (eglCreateContext_t) r;
-            }
-            r = (void *) proxyEglCreateContext;
-        } else if (strcmp(name, "eglSwapBuffers") == 0) {
-            if (sOrigEglSwapBuffers == NULL && r != NULL) {
-                sOrigEglSwapBuffers = (eglSwapBuffers_t) r;
-            }
-            r = (void *) proxyEglSwapBuffers;
-        }
-    }
-    return r;
+    return injectEglProxy(name, r);
+}
+
+// SDL_EGL_GetProcAddress 可能绕过 SDL_LoadFunction，同样注入代理
+static void *custom_SDL_EGLGetProcAddress_Func(const char *proc) {
+    void *r = BYTEHOOK_CALL_PREV(custom_SDL_EGLGetProcAddress_Func, SDL_EGL_GetProcAddress_t, proc);
+    BYTEHOOK_POP_STACK();
+    return injectEglProxy(proc, r);
 }
 
 // --- Vulkan 加载器一致性 ---
@@ -351,9 +438,8 @@ static bool sdlInitSubSystemPrepare(SDL_InitFlags flags) {
     // This is the normal for the launcher, the default in SDL is false.
     SET_DLSYM_PTR(dlopen("libSDL3.so", RTLD_NOLOAD), SDL_SetHint);
     if (SDL_SetHint_p) SDL_SetHint_p("SDL_RETURN_KEY_HIDES_IME", "true");
-    // FIXME: MobileGlues has issues with passing in the proper EGL params to make this work
-    const char *egl = getenv("POJAVEXEC_EGL");
-    if (egl && strcmp(egl, "libmobileglues.so") == 0) {
+    // FIXME: MobileGlues 的 EGL 参数处理与 sRGB framebuffer 不兼容
+    if (isMobileGluesEgl()) {
         SDL_SetHint_p("SDL_OPENGL_FORCE_SRGB_FRAMEBUFFER", "0");
     }
     // MC 按桌面惯例设置 SDL_ENABLE_SCREEN_KEYBOARD=0 来禁用平台软键盘（改用自绘 IME UI），
@@ -375,15 +461,31 @@ static bool custom_SDL_InitSubSystem_Func(SDL_InitFlags flags) {
     return r;
 }
 
-// 移动渲染器均为 OpenGL ES 实现，而游戏按桌面 GL 惯例初始化 SDL，
-// 非 ES 的 profile 请求会被宿主拒绝。因此在每次窗口创建前
-// 将 GL profile 强制为 ES。
+// 移动 ES 渲染器：窗口创建前统一 GL profile 与版本；
+// 桌面 GL / OSMesa / VirGL 路径保持游戏请求，不得被 ES 化
 static void forceEglProfileEs(void) {
+    if (!sdlGlesCompatEnabled()) return;
     SET_DLSYM_PTR(dlopen("libSDL3.so", RTLD_NOLOAD), SDL_GL_SetAttribute);
-    if (SDL_GL_SetAttribute_p) {
-        SDL_GL_SetAttribute_p(20 /* SDL_GL_CONTEXT_PROFILE_MASK */,
-                              4 /* SDL_GL_CONTEXT_PROFILE_ES */);
+    SET_DLSYM_PTR(dlopen("libSDL3.so", RTLD_NOLOAD), SDL_GL_GetAttribute);
+    if (SDL_GL_SetAttribute_p == NULL) return;
+
+    int majorVersion = sdlGlesMajorVersion();
+    SDL_GL_SetAttribute_p(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute_p(SDL_GL_CONTEXT_MAJOR_VERSION, majorVersion);
+    if (majorVersion == 2) {
+        SDL_GL_SetAttribute_p(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     }
+
+    // GLES 不使用桌面 core profile 的 forward-compatible 标志
+    if (SDL_GL_GetAttribute_p != NULL) {
+        int flags = 0;
+        if (SDL_GL_GetAttribute_p(SDL_GL_CONTEXT_FLAGS, &flags) &&
+            (flags & SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG) != 0) {
+            SDL_GL_SetAttribute_p(SDL_GL_CONTEXT_FLAGS,
+                                  flags & ~SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+        }
+    }
+    sForcedEsProfile = true;
 }
 
 // --- Android 单窗口约束下的主窗口复用 ---
@@ -445,6 +547,11 @@ void create_sdl_hooks(bytehook_hook_all_t bytehook_hook_all_p) {
     bytehook_stub_t stub_SDL_LoadFunction = bytehook_hook_all_p(NULL, "SDL_LoadFunction",
                                                                 &custom_SDL_LoadFunction_Func, NULL,
                                                                 NULL);
+    // SDL_EGL_GetProcAddress 可能绕过 SDL_LoadFunction，补齐同一代理
+    bytehook_stub_t stub_SDL_EGLGetProcAddress = bytehook_hook_all_p(NULL,
+                                                                     "SDL_EGL_GetProcAddress",
+                                                                     &custom_SDL_EGLGetProcAddress_Func,
+                                                                     NULL, NULL);
     // Vulkan 加载器一致性：SDL 侧改用启动器重定向的加载器句柄
     bytehook_stub_t stub_SDL_LoadObject = bytehook_hook_all_p(NULL, "SDL_LoadObject",
                                                               &custom_SDL_LoadObject_Func, NULL,
@@ -461,8 +568,9 @@ void create_sdl_hooks(bytehook_hook_all_t bytehook_hook_all_p) {
                                                                  &custom_SDL_SetWindowSize_Func,
                                                                  NULL, NULL);
     LOG_TO_I(
-            "SDL_Hook: Successfully initialized SDL hooks, stubs: InitSubSystem=%p GetWindowFromEvent=%p GetWindowFromID=%p LoadFunction=%p CreateWindow=%p CreateWindowWithProps=%p LoadObject=%p UnloadObject=%p DestroyWindow=%p SetWindowSize=%p",
+            "SDL_Hook: Successfully initialized SDL hooks, stubs: InitSubSystem=%p GetWindowFromEvent=%p GetWindowFromID=%p LoadFunction=%p EGLGetProcAddress=%p CreateWindow=%p CreateWindowWithProps=%p LoadObject=%p UnloadObject=%p DestroyWindow=%p SetWindowSize=%p",
             stub_SDL_InitSubSystem, stub_SDL_GetWindowFromEvent, stub_SDL_GetWindowFromID,
+            stub_SDL_LoadFunction, stub_SDL_EGLGetProcAddress,
             stub_SDL_CreateWindow, stub_SDL_CreateWindowWithProperties,
             stub_SDL_LoadObject, stub_SDL_UnloadObject, stub_SDL_DestroyWindow,
             stub_SDL_SetWindowSize);
@@ -568,26 +676,7 @@ static void *proxy_SDL_LoadObject(const char *path) {
 }
 
 static void *proxy_SDL_LoadFunction(void *handle, const char *name) {
-    void *result = realSdlLoadFunction(handle, name);
-    if (name != NULL) {
-        if (strcmp(name, "eglChooseConfig") == 0) {
-            if (sOrigEglChooseConfig == NULL && result != NULL) {
-                sOrigEglChooseConfig = (eglChooseConfig_t) result;
-            }
-            result = (void *) proxyEglChooseConfig;
-        } else if (strcmp(name, "eglCreateContext") == 0) {
-            if (sOrigEglCreateContext == NULL && result != NULL) {
-                sOrigEglCreateContext = (eglCreateContext_t) result;
-            }
-            result = (void *) proxyEglCreateContext;
-        } else if (strcmp(name, "eglSwapBuffers") == 0) {
-            if (sOrigEglSwapBuffers == NULL && result != NULL) {
-                sOrigEglSwapBuffers = (eglSwapBuffers_t) result;
-            }
-            result = (void *) proxyEglSwapBuffers;
-        }
-    }
-    return result;
+    return injectEglProxy(name, realSdlLoadFunction(handle, name));
 }
 
 static void proxy_SDL_UnloadObject(void *handle) {

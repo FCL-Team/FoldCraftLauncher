@@ -40,6 +40,9 @@
 // 由 input_bridge_v3.c 提供，上报 monitor size 到 Java 侧 GLFW
 extern void updateMonitorSize(int width, int height);
 
+// 由 native_hooks/sdl_hook.c 提供，SDL 渲染路径创建窗口后置为非 NULL
+extern struct SDL_Window *sdlHookGetPrimaryWindow(void);
+
 #define GLFW_CLIENT_API 0x22001
 /* Consider GLFW_NO_API as Vulkan API */
 #define GLFW_NO_API 0
@@ -391,6 +394,9 @@ EXTERNAL_API void pojavSwapBuffers() {
 
 
 EXTERNAL_API void pojavMakeCurrent(void *window) {
+    // SDL 渲染期间当前 context 由 SDL 管理，GLFW 不得切换或解绑
+    if (sdlHookGetPrimaryWindow() != NULL) return;
+
     if (pojav_environ->config_renderer == RENDERER_VK_ZINK
      || pojav_environ->config_renderer == RENDERER_GL4ES) {
         br_make_current((basic_render_window_t *) window);
