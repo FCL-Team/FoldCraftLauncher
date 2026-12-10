@@ -41,8 +41,11 @@ class ImageUtil {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return Optional.empty()
+            // 约束至少为 1：为 0 时循环条件恒真，sample 会溢出为 0 后除零
+            val minW = minWidth.coerceAtLeast(1)
+            val minH = minHeight.coerceAtLeast(1)
             var sample = 1
-            while (bounds.outWidth / (sample * 2) >= minWidth && bounds.outHeight / (sample * 2) >= minHeight) {
+            while (bounds.outWidth / (sample * 2) >= minW && bounds.outHeight / (sample * 2) >= minH) {
                 sample *= 2
             }
             val options = BitmapFactory.Options().apply { inSampleSize = sample }

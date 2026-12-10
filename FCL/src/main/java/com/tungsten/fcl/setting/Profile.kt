@@ -19,6 +19,7 @@ import com.tungsten.fclcore.event.EventBus
 import com.tungsten.fclcore.event.EventPriority
 import com.tungsten.fclcore.event.RefreshedVersionsEvent
 import com.tungsten.fclcore.game.Version
+import com.tungsten.fclcore.task.Schedulers
 import com.tungsten.fclcore.util.ToStringBuilder
 import java.io.File
 import java.lang.reflect.Type
@@ -118,7 +119,8 @@ class Profile {
 
         listenerHolder.add(
             EventBus.EVENT_BUS.channel(RefreshedVersionsEvent::class.java)
-                .registerWeak({ checkSelectedVersion() }, EventPriority.HIGHEST)
+                // 版本刷新在后台线程完成，选中版本的校验与通知切回主线程，避免 UI 监听者在非主线程回调
+                .registerWeak({ Schedulers.androidUIThread().execute { checkSelectedVersion() } }, EventPriority.HIGHEST)
         )
     }
 

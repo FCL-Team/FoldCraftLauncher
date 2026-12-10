@@ -69,7 +69,7 @@ object PluginManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** 缓存校验每个进程只安排一次 */
+    /** 缓存校验每个进程只安排一次（校验之后新安装的插件需打开插件管理页或重启后才被识别） */
     @Volatile
     private var verifyScheduled = false
 
@@ -95,18 +95,21 @@ object PluginManager {
 
     /** 失效扫描缓存：卸载/安装在系统侧发生，进程内缓存不会自动感知，
      *  需要在合适的时机（如插件管理页回到前台）主动失效后重扫；重扫跳过包名缓存，以发现新安装的插件 */
+    @Synchronized
     fun invalidate() {
         isScanInit = false
         skipCacheOnce = true
     }
 
     /** 已识别的全部插件应用（含已禁用，供管理页展示） */
+    @Synchronized
     fun allApps(context: Context): List<PluginApp> {
         ensureDisabledLoaded(context)
         return scannedApps.toList()
     }
 
     /** 已识别且未禁用的插件应用，供各插件共享 */
+    @Synchronized
     fun enabledApps(context: Context): List<PluginApp> {
         ensureDisabledLoaded(context)
         return scannedApps.filter { it.packageName !in disabledPackages.value }
@@ -137,6 +140,11 @@ object PluginManager {
     /** 失效扫描缓存并刷新全部插件列表（禁用/卸载插件后调用） */
     fun refreshAll(context: Context) {
         isScanInit = false
+        refreshPlugins(context)
+    }
+
+    /** 在已扫描结果上重建各插件列表，不触发重新扫描（后台校验完成扫描后主线程调用） */
+    private fun refreshPlugins(context: Context) {
         RendererManager.refresh(context)
         DriverPlugin.refresh(context)
         NativeLibPlugin.refresh(context)
@@ -203,7 +211,8 @@ object PluginManager {
     /** 按包名取插件应用（缓存路径）：包已卸载或不再是插件时返回 null */
     private fun collectApp(pm: PackageManager, packageName: String): PluginApp? {
         val info = runCatching { pm.getApplicationInfo(packageName, SCAN_FLAGS) }.getOrNull() ?: return null
-        if (info.flags and ApplicationInfo.FLAG_SYSTEM != 0) return null
+        // 与 fullScan 保持一致：FFmpeg 插件按固定包名单独识别，不受系统应用过滤影响
+        if (packageName != FFMPEG_PACKAGE && info.flags and ApplicationInfo.FLAG_SYSTEM != 0) return null
         return buildApp(pm, info)
     }
 
@@ -212,7 +221,7 @@ object PluginManager {
         val prefs = context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
         if (!prefs.contains(PREF_SCAN_CACHE)) return null
         val raw = prefs.getString(PREF_SCAN_CACHE, null) ?: return null
-        return runCatching { JsonUtils.GSON.fromJson(raw, Array<String>::class.java).toList() }.getOrNull()
+        return runCatching { JsonUtils.GSON.fromJson(raw, Array<String>::class.java)?.toList() }.getOrNull()
     }
 
     private fun writeCachedPackages(context: Context, packages: Collection<String>) {
@@ -237,8 +246,10 @@ object PluginManager {
             }
             if (foundPackages == currentPackages) return@launch
             writeCachedPackages(context, foundPackages)
+            // 后台按新缓存重扫，主线程只重建插件列表，避免启动后主线程做包查询
+            scan(context)
             withContext(Dispatchers.Main) {
-                refreshAll(context)
+                refreshPlugins(context)
             }
         }
     }

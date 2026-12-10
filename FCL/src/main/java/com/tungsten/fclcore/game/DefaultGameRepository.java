@@ -51,9 +51,11 @@ import java.util.stream.Stream;
 public class DefaultGameRepository implements GameRepository {
 
     private File baseDirectory;
-    protected Map<String, Version> versions;
+    protected volatile Map<String, Version> versions;
     /** 最近一次版本刷新是否因解析异常而失败 */
     private volatile boolean refreshFailed;
+    /** 版本刷新串行化：启动后台刷新、手动刷新与目录切换可能并发 */
+    private final Object refreshLock = new Object();
     private final ConcurrentHashMap<File, Optional<String>> gameVersions = new ConcurrentHashMap<>();
     /** 模组管理器按版本缓存，避免每次获取都重建并全量重扫模组目录 */
     private final Map<String, ModManager> modManagers = new ConcurrentHashMap<>();
@@ -72,7 +74,8 @@ public class DefaultGameRepository implements GameRepository {
 
     @Override
     public boolean hasVersion(String id) {
-        return id != null && versions.containsKey(id);
+        Map<String, Version> loaded = versions;
+        return id != null && loaded != null && loaded.containsKey(id);
     }
 
     @Override
@@ -335,19 +338,21 @@ public class DefaultGameRepository implements GameRepository {
 
     @Override
     public void refreshVersions() {
-        refreshFailed = false;
-        try {
-            refreshVersionsImpl();
-        } catch (RuntimeException e) {
-            // 畸形版本数据导致的解析异常不让仓库停在未加载状态：
-            // 尚未加载过则降级为空版本列表，否则保留原有列表
-            LOG.log(Level.WARNING, "Failed to refresh versions in " + getBaseDirectory(), e);
-            if (versions == null)
-                versions = new TreeMap<>();
-            refreshFailed = true;
-        } finally {
-            EventBus.EVENT_BUS.fireEvent(new RefreshedVersionsEvent(this));
+        synchronized (refreshLock) {
+            refreshFailed = false;
+            try {
+                refreshVersionsImpl();
+            } catch (RuntimeException e) {
+                // 畸形版本数据导致的解析异常不让仓库停在未加载状态：
+                // 尚未加载过则降级为空版本列表，否则保留原有列表
+                LOG.log(Level.WARNING, "Failed to refresh versions in " + getBaseDirectory(), e);
+                if (versions == null)
+                    versions = new TreeMap<>();
+                refreshFailed = true;
+            }
         }
+        // 锁外派发：监听方可能回调刷新相关接口，避免与 EventManager 的锁交叉
+        EventBus.EVENT_BUS.fireEvent(new RefreshedVersionsEvent(this));
     }
 
     @Override

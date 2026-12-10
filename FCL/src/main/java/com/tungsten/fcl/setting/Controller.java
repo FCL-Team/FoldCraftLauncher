@@ -632,8 +632,9 @@ public class Controller implements Cloneable, Observable {
                 List<ControlDirectionStyle> directionStyles = fromJsonDirectionStyleList(obj.get("directionStyles"));
                 ButtonStyles.init();
                 DirectionStyles.init();
-                buttonStyles.forEach(ButtonStyles::addStyle);
-                directionStyles.forEach(DirectionStyles::addStyle);
+                // 批量应用：逐条落盘会让布局导入/默认控制器生成按样式数写盘
+                ButtonStyles.addStyles(buttonStyles);
+                DirectionStyles.addStyles(directionStyles);
                 ObservableList<ControlViewGroup> viewGroups = FXCollections.observableList(fromJsonViewGroupList(obj.get("viewGroups")));
 
                 if (controllerVersion < Constants.CONTROLLER_VERSION) {

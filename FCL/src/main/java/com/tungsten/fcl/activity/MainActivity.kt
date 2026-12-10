@@ -125,6 +125,10 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
     private lateinit var currentAccount: ObjectProperty<Account?>
     private lateinit var profile: Profile
     var isVersionLoading = false
+    /** 上次请求的主界面版本加载（profile/version/刷新 tick），同一刷新只解析一次 */
+    private var lastLoadedProfile: Profile? = null
+    private var lastLoadedVersion: String? = null
+    private var lastLoadedTick = -1
     private var modpackHandled = false
     lateinit var permissionResultLauncher: ActivityResultLauncher<String>
     private lateinit var sharedPreferences: SharedPreferences
@@ -1147,8 +1151,13 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
         }
     }
 
-    private fun loadVersion(version: String?) {
+    private fun loadVersion(version: String?, tick: Int) {
         profile = Profiles.getSelectedProfile()
+        // 版本刷新完成时 selectedVersion 与 versionsRefreshed 会先后变化，同一刷新只解析一次
+        if (profile === lastLoadedProfile && version == lastLoadedVersion && tick == lastLoadedTick) return
+        lastLoadedProfile = profile
+        lastLoadedVersion = version
+        lastLoadedTick = tick
         isVersionLoading = true
         binding.versionProgress.visibility = View.VISIBLE
         // 版本仓库尚未加载完成（启动后后台加载中）：保持进度态，加载完成由 versionsRefreshed 重入
@@ -1218,8 +1227,8 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
         // 选中版本变化或版本仓库刷新完成时刷新主界面版本显示（Repository 单例 StateFlow，随 Activity 生命周期取消）：
         // 启动阶段版本在后台加载，加载完成前保持进度态，完成后由 versionsRefreshed tick 重载
         lifecycleScope.launch {
-            combine(Profiles.selectedVersion, Profiles.versionsRefreshed) { version, _ -> version }
-                .collect { loadVersion(it) }
+            combine(Profiles.selectedVersion, Profiles.versionsRefreshed) { version, tick -> version to tick }
+                .collect { (version, tick) -> loadVersion(version, tick) }
         }
         // 预创建版本列表 VM（selectedProfile/tick 驱动，自动加载并随版本刷新重算），
         // 主界面快速切换弹窗与版本列表页共享同一份状态
