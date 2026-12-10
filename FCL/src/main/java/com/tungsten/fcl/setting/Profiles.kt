@@ -7,6 +7,7 @@ import com.tungsten.fclauncher.utils.FCLPath
 import com.tungsten.fclcore.event.EventBus
 import com.tungsten.fclcore.event.RefreshedVersionsEvent
 import com.tungsten.fclcore.fakefx.collections.FXCollections
+import com.tungsten.fclcore.task.Schedulers
 import java.io.File
 import java.util.TreeMap
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -125,19 +126,24 @@ object Profiles {
         initialized = true
         val profile =
             profiles.find { it.name == ConfigHolder.config().selectedProfile } ?: profiles[0]
-        profile.repository.refreshVersions()
+        // 选中版本绑定与 versionsRefreshed tick 由刷新事件驱动：先注册监听再触发后台加载，
+        // 避免启动阶段等待版本列表解析完成；事件回调切主线程执行，与 UI 状态保持同一线程
         setSelectedProfileInternal(profile)
         holder.add(
             EventBus.EVENT_BUS.channel(RefreshedVersionsEvent::class.java)
                 .registerWeak { event ->
-                    val profile = _selectedProfile.value ?: return@registerWeak
-                    if (profile.repository === event!!.getSource()) {
-                        bindSelectedVersion(profile)
-                        _versionsRefreshed.value += 1
+                    val source = event!!.getSource()
+                    Schedulers.androidUIThread().execute {
+                        val current = _selectedProfile.value
+                        if (current != null && current.repository === source) {
+                            bindSelectedVersion(current)
+                            _versionsRefreshed.value += 1
+                        }
                     }
                 }
         )
         isFirstRefresh = false
+        profile.repository.refreshVersionsAsync().start()
     }
 
     /** 设置选中 Profile（统一走校验、保存与版本绑定逻辑，同步通知监听者） */

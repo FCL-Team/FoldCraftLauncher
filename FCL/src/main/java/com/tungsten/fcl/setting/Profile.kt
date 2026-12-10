@@ -19,9 +19,11 @@ import com.tungsten.fclcore.event.EventBus
 import com.tungsten.fclcore.event.EventPriority
 import com.tungsten.fclcore.event.RefreshedVersionsEvent
 import com.tungsten.fclcore.game.Version
+import com.tungsten.fclcore.task.Schedulers
 import com.tungsten.fclcore.util.ToStringBuilder
 import java.io.File
 import java.lang.reflect.Type
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 游戏目录配置。使用普通类型字段，不再依赖 fakefx property；
@@ -39,10 +41,11 @@ class Profile {
             onChanged?.invoke()
         }
 
-    /** 游戏目录（变化时切换仓库目录） */
-    var gameDir: File = File("")
+    /** 游戏目录：以仓库目录为唯一数据源，改为其他目录时切换仓库并重新加载版本 */
+    var gameDir: File
+        get() = repository.baseDirectory
         set(value) {
-            field = value
+            if (repository.baseDirectory == value) return
             repository.changeDirectory(value)
             onChanged?.invoke()
         }
@@ -67,7 +70,8 @@ class Profile {
     /** 字段变化回调（由 Profiles 设置，用于触发配置保存） */
     var onChanged: (() -> Unit)? = null
 
-    private val selectedVersionListeners = mutableListOf<Runnable>()
+    /** 选中版本监听者：版本刷新事件会在后台线程绑定监听，主线程同时可能通知，故用并发安全的列表 */
+    private val selectedVersionListeners = CopyOnWriteArrayList<Runnable>()
 
     /** 选中版本的设置（Java 侧访问 getVersionSetting()） */
     val versionSetting: VersionSetting
@@ -108,16 +112,15 @@ class Profile {
         selectedVersion: String?
     ) {
         this.name = name
-        //必须放在gameDir前
         this.repository = FCLGameRepository(this, gameDir)
-        this.gameDir = gameDir
         this.globalVersionSetting = globalVersionSetting ?: VersionSetting()
         this.globalVersionSetting.addOnChangeListener { onChanged?.invoke() }
         this.selectedVersion = selectedVersion
 
         listenerHolder.add(
             EventBus.EVENT_BUS.channel(RefreshedVersionsEvent::class.java)
-                .registerWeak({ checkSelectedVersion() }, EventPriority.HIGHEST)
+                // 版本刷新在后台线程完成，选中版本的校验与通知切回主线程，避免 UI 监听者在非主线程回调
+                .registerWeak({ Schedulers.androidUIThread().execute { checkSelectedVersion() } }, EventPriority.HIGHEST)
         )
     }
 
@@ -131,7 +134,8 @@ class Profile {
     }
 
     private fun checkSelectedVersion() {
-        if (!repository.isLoaded) return
+        // 刷新失败时版本列表不完整，不据此改写选中版本
+        if (!repository.isLoaded || repository.isRefreshFailed) return
         val newValue = selectedVersion
         if (!repository.hasVersion(newValue)) {
             val version = repository.getVersions().stream().findFirst().map(Version::getId)

@@ -1406,6 +1406,8 @@
     <string name="version_game_snapshots">Snapshots</string>
     <string name="version_empty_launch">No instances, please install one before launch.</string>
     <string name="version_launch">Launch Game</string>
+    <string name="version_loading">Loading instances, please wait...</string>
+    <string name="version_load_failed">Failed to load instances, please refresh and retry.</string>
     <string name="version_no_version">No version</string>
     <string name="version_pin">Pin to top</string>
     <string name="version_unpin">Unpin</string>
