@@ -12,6 +12,7 @@
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <android/log.h>
 
 #define LOG_TO_I(fmt, ...) printf(fmt "\n", ##__VA_ARGS__)
@@ -217,7 +218,7 @@ static bool isMobileGluesEgl(void) {
     const char *egl = getenv("POJAVEXEC_EGL");
     if (egl == NULL) return false;
     const char *base = strrchr(egl, '/');
-    return strcmp(base != NULL ? base + 1 : egl, "libmobileglues.so") == 0;
+    return strcasecmp(base != NULL ? base + 1 : egl, "libmobileglues.so") == 0;
 }
 
 // GLES 兼容仅用于移动 ES 渲染器；桌面 GL、OSMesa 与 VirGL 保持原始请求
@@ -285,7 +286,7 @@ proxyEglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list, EGLConfig *confi
     }
     // 原始请求优先；匹配失败时才归一化 RENDERABLE_TYPE 重试
     EGLBoolean result = sOrigEglChooseConfig(dpy, attrib_list, configs, config_size, num_config);
-    if (result && num_config != NULL && *num_config > 0) return result;
+    if (result && (num_config == NULL || *num_config > 0)) return result;
     if (!sdlGlesCompatEnabled()) return result;
 
     // 兼容重试：放宽 config 匹配（见 normalizeEglChooseConfigList）
@@ -439,7 +440,7 @@ static bool sdlInitSubSystemPrepare(SDL_InitFlags flags) {
     SET_DLSYM_PTR(dlopen("libSDL3.so", RTLD_NOLOAD), SDL_SetHint);
     if (SDL_SetHint_p) SDL_SetHint_p("SDL_RETURN_KEY_HIDES_IME", "true");
     // FIXME: MobileGlues 的 EGL 参数处理与 sRGB framebuffer 不兼容
-    if (isMobileGluesEgl()) {
+    if (isMobileGluesEgl() && SDL_SetHint_p) {
         SDL_SetHint_p("SDL_OPENGL_FORCE_SRGB_FRAMEBUFFER", "0");
     }
     // MC 按桌面惯例设置 SDL_ENABLE_SCREEN_KEYBOARD=0 来禁用平台软键盘（改用自绘 IME UI），
@@ -599,6 +600,8 @@ typedef void *(*sdlLoadObject_t)(const char *);
 
 typedef void *(*sdlLoadFunction_t)(void *, const char *);
 
+typedef void *(*sdlEglGetProcAddress_t)(const char *);
+
 typedef void (*sdlUnloadObject_t)(void *);
 
 typedef bool (*sdlSetWindowSize_t)(SDL_Window *, int, int);
@@ -611,6 +614,7 @@ static sdlGetWindowFromEvent_t realSdlGetWindowFromEvent;
 static sdlGetWindowFromID_t realSdlGetWindowFromID;
 static sdlLoadObject_t realSdlLoadObject;
 static sdlLoadFunction_t realSdlLoadFunction;
+static sdlEglGetProcAddress_t realSdlEglGetProcAddress;
 static sdlUnloadObject_t realSdlUnloadObject;
 static sdlSetWindowSize_t realSdlSetWindowSize;
 
@@ -679,6 +683,11 @@ static void *proxy_SDL_LoadFunction(void *handle, const char *name) {
     return injectEglProxy(name, realSdlLoadFunction(handle, name));
 }
 
+// 与 custom_SDL_EGLGetProcAddress_Func 同一语义，服务 dlsym 解析的调用方
+static void *proxy_SDL_EGLGetProcAddress(const char *proc) {
+    return injectEglProxy(proc, realSdlEglGetProcAddress(proc));
+}
+
 static void proxy_SDL_UnloadObject(void *handle) {
     const char *vkptr = getenv("VULKAN_PTR");
     if (vkptr != NULL && vkptr[0] != '\0') {
@@ -697,7 +706,8 @@ static bool proxy_SDL_SetWindowSize(SDL_Window *window, int w, int h) {
 }
 
 /** customDlsym 出口：把 SDL 符号解析换成 dlsym 层代理；返回 NULL 表示不拦截 */
-void *sdlDlsymProxy(const char *symbol, void *real) {    if (strcmp(symbol, "SDL_InitSubSystem") == 0) {
+void *sdlDlsymProxy(const char *symbol, void *real) {
+    if (strcmp(symbol, "SDL_InitSubSystem") == 0) {
         if (realSdlInitSubSystem == NULL) realSdlInitSubSystem = (sdlInitSubSystem_t) real;
         return (void *) proxy_SDL_InitSubSystem;
     }
@@ -730,6 +740,11 @@ void *sdlDlsymProxy(const char *symbol, void *real) {    if (strcmp(symbol, "SDL
     if (strcmp(symbol, "SDL_LoadFunction") == 0) {
         if (realSdlLoadFunction == NULL) realSdlLoadFunction = (sdlLoadFunction_t) real;
         return (void *) proxy_SDL_LoadFunction;
+    }
+    if (strcmp(symbol, "SDL_EGL_GetProcAddress") == 0) {
+        if (realSdlEglGetProcAddress == NULL)
+            realSdlEglGetProcAddress = (sdlEglGetProcAddress_t) real;
+        return (void *) proxy_SDL_EGLGetProcAddress;
     }
     if (strcmp(symbol, "SDL_UnloadObject") == 0) {
         if (realSdlUnloadObject == NULL) realSdlUnloadObject = (sdlUnloadObject_t) real;
