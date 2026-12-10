@@ -30,7 +30,9 @@ import androidx.annotation.Keep;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 
 @Keep
@@ -78,14 +80,16 @@ public class SDLControllerManager
 
     // Joystick glue code, just a series of stubs that redirect to the SDLJoystickHandler instance
     static public boolean handleJoystickMotionEvent(MotionEvent event) {
-        return mJoystickHandler.handleMotionEvent(event);
+        return mJoystickHandler != null && mJoystickHandler.handleMotionEvent(event);
     }
 
     /**
      * This method is called by SDL using JNI.
      */
     static void pollInputDevices() {
-        mJoystickHandler.pollInputDevices();
+        if (mJoystickHandler != null) {
+            mJoystickHandler.pollInputDevices();
+        }
     }
 
     /**
@@ -93,7 +97,7 @@ public class SDLControllerManager
      * 不依赖 SDL 内部的节流轮询。
      *
      * @param trigger 枚举触发来源，用于日志定位
-     * @return 是否执行了枚举；摇杆处理器未初始化或枚举异常时返回 false
+     * @return 是否完整执行了枚举；摇杆处理器未初始化、枚举异常或部分设备处理失败时返回 false
      */
     static public boolean pollInputDevicesSafely(String trigger) {
         // 摇杆处理器由 initialize() 创建，未创建说明 SDL 输入流程尚未就绪
@@ -102,6 +106,11 @@ public class SDLControllerManager
         }
         try {
             pollInputDevices();
+            if (mJoystickHandler.detectionFailureCount > 0) {
+                Log.w(TAG, "Input device sync completed with " + mJoystickHandler.detectionFailureCount
+                        + " failure(s), trigger: " + trigger);
+                return false;
+            }
             return true;
         } catch (Throwable t) {
             // libSDL3 未随当前虚拟机加载等场景会抛 UnsatisfiedLinkError，吞掉避免打断调用方
@@ -111,38 +120,67 @@ public class SDLControllerManager
     }
 
     /**
+     * 安全移除一个已断开的手柄，复用 SDL 的设备清理和断开通知。
+     *
+     * @param trigger  移除触发来源，用于日志定位
+     * @param deviceId 断开的手柄设备 id
+     * @return 设备是否在已注册列表中并被移除；摇杆处理器未初始化或移除异常时返回 false
+     */
+    static public boolean removeInputDeviceSafely(String trigger, int deviceId) {
+        if (mJoystickHandler == null) {
+            return false;
+        }
+        try {
+            return mJoystickHandler.deviceRemoved(deviceId);
+        } catch (Throwable t) {
+            Log.w(TAG, "Remove input device failed, trigger: " + trigger, t);
+            return false;
+        }
+    }
+
+    /**
      * This method is called by SDL using JNI.
      */
     static void joystickSetLED(int device_id, int red, int green, int blue) {
-        mJoystickHandler.setLED(device_id, red, green, blue);
+        if (mJoystickHandler != null) {
+            mJoystickHandler.setLED(device_id, red, green, blue);
+        }
     }
 
     /**
      * This method is called by SDL using JNI.
      */
     static void joystickSetSensorsEnabled(int device_id, boolean enabled) {
-        mJoystickHandler.setSensorsEnabled(device_id, enabled);
+        if (mJoystickHandler != null) {
+            mJoystickHandler.setSensorsEnabled(device_id, enabled);
+        }
     }
 
     /**
      * This method is called by SDL using JNI.
      */
     static void pollHapticDevices() {
-        mHapticHandler.pollHapticDevices();
+        if (mHapticHandler != null) {
+            mHapticHandler.pollHapticDevices();
+        }
     }
 
     /**
      * This method is called by SDL using JNI.
      */
     static void hapticRun(int device_id, float intensity, int length) {
-        mHapticHandler.run(device_id, intensity, length);
+        if (mHapticHandler != null) {
+            mHapticHandler.run(device_id, intensity, length);
+        }
     }
 
     /**
      * This method is called by SDL using JNI.
      */
     static void hapticRumble(int device_id, float low_frequency_intensity, float high_frequency_intensity, int length) {
-        mHapticHandler.rumble(device_id, low_frequency_intensity, high_frequency_intensity, length);
+        if (mHapticHandler != null) {
+            mHapticHandler.rumble(device_id, low_frequency_intensity, high_frequency_intensity, length);
+        }
     }
 
     /**
@@ -150,15 +188,19 @@ public class SDLControllerManager
      */
     static void hapticStop(int device_id)
     {
-        mHapticHandler.stop(device_id);
+        if (mHapticHandler != null) {
+            mHapticHandler.stop(device_id);
+        }
     }
 
     // Check if a given device is considered a possible SDL joystick
     static public boolean isDeviceSDLJoystick(int deviceId) {
-        InputDevice device = InputDevice.getDevice(deviceId);
-        // We cannot use InputDevice.isVirtual before API 16, so let's accept
-        // only nonnegative device ids (VIRTUAL_KEYBOARD equals -1)
-        if ((device == null) || (deviceId < 0)) {
+        return isDeviceSDLJoystick(InputDevice.getDevice(deviceId));
+    }
+
+    static public boolean isDeviceSDLJoystick(InputDevice device) {
+        // 虚拟设备（如 VIRTUAL_KEYBOARD，deviceId 为 -1）不是真实手柄
+        if (device == null || device.isVirtual()) {
             return false;
         }
         int sources = device.getSources();
@@ -248,7 +290,12 @@ class SDLJoystickHandler {
         }
     }
 
+    private static final String TAG = "SDLControllerManager";
+
     private final ArrayList<SDLJoystick> mJoysticks;
+
+    /** 本次枚举中处理失败的设备数量，供调用方判断枚举是否完整 */
+    int detectionFailureCount;
 
     SDLJoystickHandler() {
 
@@ -257,117 +304,167 @@ class SDLJoystickHandler {
 
     /**
      * Handles adding and removing of input devices.
+     * 单个设备处理失败不会影响其余设备，失败数量记录在 detectionFailureCount 中。
      */
     synchronized void pollInputDevices() {
+        detectionFailureCount = 0;
         int[] deviceIds = InputDevice.getDeviceIds();
+        // 设备在枚举期间被移除时 getDevice 返回 null，这类 id 不参与存活判定
+        Set<Integer> presentDeviceIds = new HashSet<Integer>(deviceIds.length);
 
         for (int device_id : deviceIds) {
-            if (SDLControllerManager.isDeviceSDLJoystick(device_id)) {
-                SDLJoystick joystick = getJoystick(device_id);
-                if (joystick == null) {
-                    InputDevice joystickDevice = InputDevice.getDevice(device_id);
-                    joystick = new SDLJoystick();
-                    joystick.device_id = device_id;
-                    joystick.name = joystickDevice.getName();
-                    joystick.desc = getJoystickDescriptor(joystickDevice);
-                    joystick.axes = new ArrayList<InputDevice.MotionRange>();
-                    joystick.hats = new ArrayList<InputDevice.MotionRange>();
-                    java.util.Set<Integer> axisStrsSet = new java.util.HashSet<Integer>();
-                    joystick.lights = new ArrayList<Light>();
-
-                    List<InputDevice.MotionRange> ranges = joystickDevice.getMotionRanges();
-                    Collections.sort(ranges, new RangeComparator());
-                    for (InputDevice.MotionRange range : ranges) {
-                        if (((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) && axisStrsSet.add(range.getAxis())) {
-                            if (range.getAxis() == MotionEvent.AXIS_HAT_X || range.getAxis() == MotionEvent.AXIS_HAT_Y) {
-                                joystick.hats.add(range);
-                            } else {
-                                joystick.axes.add(range);
-                            }
-                        }
-                    }
-
-                    boolean can_rumble = false;
-                    boolean has_rgb_led = false;
-                    boolean has_accelerometer = false;
-                    boolean has_gyroscope = false;
-                    if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
-                        VibratorManager vibratorManager = joystickDevice.getVibratorManager();
-                        int[] vibrators = vibratorManager.getVibratorIds();
-                        if (vibrators.length > 0) {
-                            can_rumble = true;
-                        }
-                        LightsManager lightsManager = joystickDevice.getLightsManager();
-                        List<Light> lights = lightsManager.getLights();
-                        for (Light light : lights) {
-                            if (light.hasRgbControl()) {
-                                joystick.lights.add(light);
-                            }
-                        }
-                        if (!joystick.lights.isEmpty()) {
-                            joystick.lightsSession = lightsManager.openSession();
-                            has_rgb_led = true;
-                        }
-                        SensorManager sensorManager = joystickDevice.getSensorManager();
-                        if (sensorManager != null) {
-                            joystick.sensorManager = sensorManager;
-                            joystick.sensorListener = new SDLJoySensorListener(joystick.device_id);
-                            joystick.accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-                            if (joystick.accelerometerSensor != null) {
-                                has_accelerometer = true;
-                            }
-                            joystick.gyroscopeSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-                            if (joystick.gyroscopeSensor != null) {
-                                has_gyroscope = true;
-                            }
-                        }
-                    }
-
-                    mJoysticks.add(joystick);
-                    SDLControllerManager.nativeAddJoystick(joystick.device_id, joystick.name, joystick.desc,
-                            getVendorId(joystickDevice), getProductId(joystickDevice),
-                            getButtonMask(joystickDevice), joystick.axes.size(), getAxisMask(joystick.axes), joystick.hats.size()/2, can_rumble, has_rgb_led,
-                            has_accelerometer, has_gyroscope);
+            InputDevice device = InputDevice.getDevice(device_id);
+            if (device == null) {
+                continue;
+            }
+            presentDeviceIds.add(device_id);
+            try {
+                if (SDLControllerManager.isDeviceSDLJoystick(device)) {
+                    deviceAdded(device_id);
                 }
+            } catch (Throwable t) {
+                detectionFailureCount++;
+                Log.w(TAG, "Failed to process input device " + device_id + ": " + describeInputDevice(device), t);
             }
         }
 
         /* Check removed devices */
-        ArrayList<Integer> removedDevices = null;
-        for (SDLJoystick joystick : mJoysticks) {
-            int device_id = joystick.device_id;
-            int i;
-            for (i = 0; i < deviceIds.length; i++) {
-                if (device_id == deviceIds[i]) break;
+        for (int i = mJoysticks.size() - 1; i >= 0; i--) {
+            int device_id = mJoysticks.get(i).device_id;
+            if (presentDeviceIds.contains(device_id)) {
+                continue;
             }
-            if (i == deviceIds.length) {
-                if (removedDevices == null) {
-                    removedDevices = new ArrayList<Integer>();
+            try {
+                deviceRemoved(device_id);
+            } catch (Throwable t) {
+                detectionFailureCount++;
+                Log.w(TAG, "Failed to remove input device " + device_id, t);
+            }
+        }
+    }
+
+    /**
+     * 注册一个手柄设备，已注册的设备直接跳过。
+     */
+    synchronized void deviceAdded(int device_id) {
+        if (getJoystick(device_id) != null) {
+            return;
+        }
+        InputDevice joystickDevice = InputDevice.getDevice(device_id);
+        if (joystickDevice == null) {
+            return;
+        }
+
+        SDLJoystick joystick = new SDLJoystick();
+        joystick.device_id = device_id;
+        joystick.name = getJoystickName(joystickDevice);
+        joystick.desc = getJoystickDescriptor(joystickDevice);
+        joystick.axes = new ArrayList<InputDevice.MotionRange>();
+        joystick.hats = new ArrayList<InputDevice.MotionRange>();
+        Set<Integer> axisStrsSet = new HashSet<Integer>();
+        joystick.lights = new ArrayList<Light>();
+
+        List<InputDevice.MotionRange> ranges = joystickDevice.getMotionRanges();
+        Collections.sort(ranges, new RangeComparator());
+        for (InputDevice.MotionRange range : ranges) {
+            if (((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0) && axisStrsSet.add(range.getAxis())) {
+                if (range.getAxis() == MotionEvent.AXIS_HAT_X || range.getAxis() == MotionEvent.AXIS_HAT_Y) {
+                    joystick.hats.add(range);
+                } else {
+                    joystick.axes.add(range);
                 }
-                removedDevices.add(device_id);
             }
         }
 
-        if (removedDevices != null) {
-            for (int device_id : removedDevices) {
-                SDLControllerManager.nativeRemoveJoystick(device_id);
-                for (int i = 0; i < mJoysticks.size(); i++) {
-                    if (mJoysticks.get(i).device_id == device_id) {
-                        if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
-                            if (mJoysticks.get(i).lightsSession != null) {
-                                try {
-                                    mJoysticks.get(i).lightsSession.close();
-                                } catch (Exception e) {
-                                    // Session may already be unregistered when device disconnects
-                                }
-                                mJoysticks.get(i).lightsSession = null;
-                            }
-                        }
-                        mJoysticks.remove(i);
-                        break;
-                    }
+        boolean can_rumble = false;
+        boolean has_rgb_led = false;
+        boolean has_accelerometer = false;
+        boolean has_gyroscope = false;
+        if (Build.VERSION.SDK_INT >= 31 /* Android 12.0 (S) */) {
+            VibratorManager vibratorManager = joystickDevice.getVibratorManager();
+            int[] vibrators = vibratorManager.getVibratorIds();
+            if (vibrators.length > 0) {
+                can_rumble = true;
+            }
+            LightsManager lightsManager = joystickDevice.getLightsManager();
+            List<Light> lights = lightsManager.getLights();
+            for (Light light : lights) {
+                if (light.hasRgbControl()) {
+                    joystick.lights.add(light);
                 }
             }
+            if (!joystick.lights.isEmpty()) {
+                joystick.lightsSession = lightsManager.openSession();
+                has_rgb_led = true;
+            }
+            SensorManager sensorManager = joystickDevice.getSensorManager();
+            if (sensorManager != null) {
+                joystick.sensorManager = sensorManager;
+                joystick.sensorListener = new SDLJoySensorListener(joystick.device_id);
+                joystick.accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                if (joystick.accelerometerSensor != null) {
+                    has_accelerometer = true;
+                }
+                joystick.gyroscopeSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+                if (joystick.gyroscopeSensor != null) {
+                    has_gyroscope = true;
+                }
+            }
+        }
+
+        // 先注册 native 再加入列表：注册失败时下次枚举会重试，不会留下只存在于 Java 侧的失效设备
+        SDLControllerManager.nativeAddJoystick(joystick.device_id, joystick.name, joystick.desc,
+                getVendorId(joystickDevice), getProductId(joystickDevice),
+                getButtonMask(joystickDevice), joystick.axes.size(), getAxisMask(joystick.axes), joystick.hats.size()/2, can_rumble, has_rgb_led,
+                has_accelerometer, has_gyroscope);
+        mJoysticks.add(joystick);
+        Log.i(TAG, "Registered SDL joystick: id=" + device_id + ", name=" + joystick.name);
+    }
+
+    /**
+     * 移除一个已断开的手柄，通知 native 清理，并释放 lights 会话与传感器监听。
+     *
+     * @return 设备是否在已注册列表中并被移除
+     */
+    synchronized boolean deviceRemoved(int device_id) {
+        for (int i = 0; i < mJoysticks.size(); i++) {
+            SDLJoystick joystick = mJoysticks.get(i);
+            if (joystick.device_id != device_id) {
+                continue;
+            }
+            SDLControllerManager.nativeRemoveJoystick(device_id);
+            releaseJoystick(joystick);
+            mJoysticks.remove(i);
+            return true;
+        }
+        return false;
+    }
+
+    /** 释放手柄占用的 lights 会话与传感器监听 */
+    private void releaseJoystick(SDLJoystick joystick) {
+        unregisterSensors(joystick);
+        if (Build.VERSION.SDK_INT < 31 /* Android 12.0 (S) */) {
+            return;
+        }
+        LightsManager.LightsSession lightsSession = joystick.lightsSession;
+        if (lightsSession == null) {
+            return;
+        }
+        try {
+            lightsSession.close();
+        } catch (Exception e) {
+            // Session may already be unregistered when device disconnects
+        }
+        joystick.lightsSession = null;
+    }
+
+    private static String describeInputDevice(InputDevice device) {
+        try {
+            return "id=" + device.getId() + ", name=" + device.getName()
+                    + ", sources=0x" + Integer.toHexString(device.getSources())
+                    + ", isVirtual=" + device.isVirtual();
+        } catch (Throwable t) {
+            return "id=" + device.getId();
         }
     }
 
@@ -405,6 +502,29 @@ class SDLJoystickHandler {
             }
         }
         return true;
+    }
+
+    // Linux 会把含多个 HID collection 的手柄拆成多个输入设备，Android 合并后按先出现的设备命名，
+    // 名称会带 Linux 的 collection 后缀；这些后缀是拼接产物，去掉后游戏侧才能匹配到正确的厂商名称。
+    private static final String[] HID_COLLECTION_SUFFIXES = {
+        " Consumer Control",
+        " System Control",
+        " Keyboard",
+        " Mouse",
+    };
+
+    String getJoystickName(InputDevice joystickDevice) {
+        String name = joystickDevice.getName();
+        // 无名设备与后缀无关；后缀只对带 SOURCE_GAMEPAD 的手柄有效，避免误裁其他输入设备
+        if (name == null || (joystickDevice.getSources() & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD) {
+            return name;
+        }
+        for (String suffix : HID_COLLECTION_SUFFIXES) {
+            if (name.endsWith(suffix) && name.length() > suffix.length()) {
+                return name.substring(0, name.length() - suffix.length());
+            }
+        }
+        return name;
     }
 
     String getJoystickDescriptor(InputDevice joystickDevice) {
@@ -582,19 +702,38 @@ class SDLJoystickHandler {
             return;
         }
         if (enabled) {
-            if (joystick.accelerometerSensor != null) {
-                SDLSensorManager.registerListener(joystick.sensorManager, joystick.sensorListener, joystick.accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
-            }
-            if (joystick.gyroscopeSensor != null) {
-                SDLSensorManager.registerListener(joystick.sensorManager, joystick.sensorListener, joystick.gyroscopeSensor, SensorManager.SENSOR_DELAY_GAME);
-            }
+            registerSensors(joystick);
         } else {
-            if (joystick.accelerometerSensor != null) {
-                SDLSensorManager.unregisterListener(joystick.sensorManager, joystick.sensorListener, joystick.accelerometerSensor);
-            }
-            if (joystick.gyroscopeSensor != null) {
-                SDLSensorManager.unregisterListener(joystick.sensorManager, joystick.sensorListener, joystick.gyroscopeSensor);
-            }
+            unregisterSensors(joystick);
+        }
+    }
+
+    private void registerSensors(SDLJoystick joystick) {
+        SensorManager sensorManager = joystick.sensorManager;
+        SDLJoySensorListener sensorListener = joystick.sensorListener;
+        if (sensorManager == null || sensorListener == null) {
+            return;
+        }
+        if (joystick.accelerometerSensor != null) {
+            SDLSensorManager.registerListener(sensorManager, sensorListener, joystick.accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
+        }
+        if (joystick.gyroscopeSensor != null) {
+            SDLSensorManager.registerListener(sensorManager, sensorListener, joystick.gyroscopeSensor, SensorManager.SENSOR_DELAY_GAME);
+        }
+    }
+
+    /** 注销传感器监听；设备拔出时即使游戏未主动关闭传感器也会调用 */
+    private void unregisterSensors(SDLJoystick joystick) {
+        SensorManager sensorManager = joystick.sensorManager;
+        SDLJoySensorListener sensorListener = joystick.sensorListener;
+        if (sensorManager == null || sensorListener == null) {
+            return;
+        }
+        if (joystick.accelerometerSensor != null) {
+            SDLSensorManager.unregisterListener(sensorManager, sensorListener, joystick.accelerometerSensor);
+        }
+        if (joystick.gyroscopeSensor != null) {
+            SDLSensorManager.unregisterListener(sensorManager, sensorListener, joystick.gyroscopeSensor);
         }
     }
 }
