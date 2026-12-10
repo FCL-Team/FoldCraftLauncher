@@ -81,6 +81,8 @@ object SdlBridge {
      */
     private fun acquireHIDDeviceManager() {
         if (hidAcquired) return
+        // native 未启用 HIDAPI 时，Java HID 回调没有对应的 native 实现
+        if (!SDLActivity.nativeIsHIDAPIEnabled()) return
         // prepareSurface 先于游戏 JVM 启动，SDL 上下文与 Activity 引用此时均已就绪，
         // SDL.getContext() 为空时用最后一次绑定的 Activity 兜底
         val context = SDL.getContext() ?: activityRef?.get() ?: return

@@ -49,7 +49,7 @@
 
 ## 四、SDL 绑定的结构与定制点
 
-13 个文件全部是 **SDL3**（版本 3.4.12）android-project 模板（文件头标注 "SDL3 android-project java code"，无 SDL2 绑定；运行时按需 loadLibrary SDL3 或 SDL2，共享同一套 Java）。**最大改造：SDLActivity 不再是 Activity**——`onCreate` 直接抛 IllegalStateException，`main()/SDLMain` 全部注释，改由 `SdlBridge.externalInitialize`（fcl/game/sdl，移植自 ZalithLauncher2 feat/sdl3）注入：mSingleton=启动器 Activity、mLayout=TextureView 父容器、`SDLSurface.setNativeSurface` 注入外部 Surface（校验 isValid 后手动 surfaceCreated）。SDL 被当库嵌入，为 MC 26.3+ 的 SDL 渲染后端服务。
+13 个文件全部是 **SDL3**（版本 3.5.0）android-project 模板（文件头标注 "SDL3 android-project java code"，无 SDL2 绑定；运行时按需 loadLibrary SDL3 或 SDL2，共享同一套 Java）。**最大改造：SDLActivity 不再是 Activity**——`onCreate` 直接抛 IllegalStateException，`main()/SDLMain` 全部注释，改由 `SdlBridge.externalInitialize`（fcl/game/sdl，移植自 ZalithLauncher2 feat/sdl3）注入：mSingleton=启动器 Activity、mLayout=TextureView 父容器、`SDLSurface.setNativeSurface` 注入外部 Surface（校验 isValid 后手动 surfaceCreated）。SDL 被当库嵌入，为 MC 26.3+ 的 SDL 渲染后端服务。
 
 定制 diff 特征：① 几乎所有 JNI 触点都加 `SdlBridge.getSdlEnabled()` 守卫；② 中文注释遍布；③ 新增 `SdlImeController`：GAME/LAUNCHER/BACK 三来源统一 IME 管理，支持"游戏通道关闭时启动器代开 native 通道"（mForcedByLauncher）、300ms 延迟压制顽固 IME、`HEIGHT_PADDING=15`；④ `messageboxShowMessageBox` 静态桥（host 非 SDLActivity 时用 MaterialAlertDialog + CountDownLatch 阻塞）；⑤ `SDLSurface.onTouch` 整段注释——触摸改由 control 包的自定义 View 处理；⑥ COMMAND_CHANGE_WINDOW_STYLE 全屏逻辑注释掉；⑦ `onResolvePointerIcon` NPE 兜底（SDL issue #13306）。HID 四件套（USB/BLE Steam 手柄）基本是未改动的上游代码。
 
