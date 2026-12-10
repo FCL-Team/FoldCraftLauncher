@@ -125,7 +125,7 @@ object SdlBridge {
 
         Logging.LOG.info("SDL: Input device $action: ${device?.descriptor ?: deviceId}")
         // 断开的设备查不到 InputDevice，全量重扫依赖轮询兜底；这里按 id 精准移除，
-        // 移除失败（native 未就绪等）时回退全量枚举
+        // 移除失败（设备未注册、native 未就绪等）时回退全量枚举
         if (action == "removed" && SDLControllerManager.removeInputDeviceSafely(action, deviceId)) {
             return
         }

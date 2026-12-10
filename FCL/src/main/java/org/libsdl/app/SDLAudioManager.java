@@ -26,6 +26,8 @@ class SDLAudioManager {
     private static AudioManager mAudioDeviceCallbackManager;
 
     static void initialize() {
+        // 上一次注册若未注销（异常退出等）先注销，避免回调残留在旧 AudioManager 上
+        unregisterAudioDeviceCallback();
         mAudioDeviceCallback = null;
 
         if(Build.VERSION.SDK_INT >= 24 /* Android 7.0 (N) */)
