@@ -421,6 +421,10 @@ public class LauncherSettingPage extends FCLPage implements LauncherSettingAdapt
                 ThemeEngine.getInstance().applyAndSave(getContext(), getActivity().getWindow(), checked);
                 getActivity().getWindow().setFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
                 break;
+            case SWITCH_SWAP_MENUS:
+                sharedPreferences.edit().putBoolean("swapMenus", checked).apply();
+                MainActivity.getInstance().setSwapMenus(checked);
+                break;
             case SWITCH_CLOSE_SKIN_MODEL:
                 ThemeEngine.getInstance().setCloseSkinModel(checked);
                 ThemeData.saveTheme(getContext(), ThemeEngine.getInstance().getTheme());
