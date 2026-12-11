@@ -378,6 +378,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
                 setupAccountDisplay()
                 setupVersionDisplay()
                 playAnim()
+                com.mine.instant.MineFlow(this@MainActivity).start()
                 // 引导在入场动画播完后弹出；动画时长随 animationSpeed 缩放，最末组延迟 700ms。
                 // 顺序按视觉动线：右侧（账户/版本卡片/启动）→ 左侧菜单自上而下；
                 // account 步骤仅在没有账户时展示（添加过账户的用户无需引导）
@@ -943,7 +944,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
      * 启动指定版本（null 表示当前选中版本，与启动按钮一致）；
      * 控制器未初始化时提示并晃动启动按钮
      */
-    private fun launchVersion(versionId: String?) {
+    fun launchVersion(versionId: String?) {
         val selectedProfile = Profiles.getSelectedProfile()
         // 版本仓库仍在后台加载：此时无法校验版本，提示后中止
         if (!selectedProfile.repository.isLoaded) {

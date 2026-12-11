@@ -75,7 +75,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.tungsten.fcl"
+        applicationId = "com.mine.instant"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 1351
@@ -101,10 +101,10 @@ android {
         }
         create("fordebug") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".debug"
+            // Mine: no ".debug" suffix, so the debug build installs as com.mine.instant
             signingConfig = signingConfigs.getByName("FCLDebugKey")
             // 与 FileProvider authority（${applicationId}.provider）保持一致（原 FCLLibrary 模块的 resValue）
-            resValue("string", "file_browser_provider", "com.tungsten.fcl.debug.provider")
+            resValue("string", "file_browser_provider", "com.mine.instant.provider")
         }
         configureEach {
             resValue("string", "app_version", defaultConfig.versionName.toString())
