@@ -166,7 +166,7 @@ class SplashActivity : FCLActivity() {
                 }
             }
             startActivity(
-                handleModpack(Intent(this@SplashActivity, MainActivity::class.java)),
+                Intent(this@SplashActivity, com.mine.instant.MineActivity::class.java),
                 ActivityOptionsCompat.makeCustomAnimation(this@SplashActivity, 0, 0).toBundle()
             )
             finish()

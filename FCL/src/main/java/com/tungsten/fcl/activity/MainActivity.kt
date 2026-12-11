@@ -117,6 +117,11 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
         fun getInstance(): MainActivity {
             return instance.get()!!
         }
+
+        /** null, если MainActivity не создавалась (запуск игры из Mine). */
+        @JvmStatic
+        fun getInstanceOrNull(): MainActivity? =
+            if (::instance.isInitialized) instance.get() else null
     }
 
     lateinit var binding: ActivityMainBinding
@@ -378,7 +383,6 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
                 setupAccountDisplay()
                 setupVersionDisplay()
                 playAnim()
-                com.mine.instant.MineFlow(this@MainActivity).start()
                 // 引导在入场动画播完后弹出；动画时长随 animationSpeed 缩放，最末组延迟 700ms。
                 // 顺序按视觉动线：右侧（账户/版本卡片/启动）→ 左侧菜单自上而下；
                 // account 步骤仅在没有账户时展示（添加过账户的用户无需引导）

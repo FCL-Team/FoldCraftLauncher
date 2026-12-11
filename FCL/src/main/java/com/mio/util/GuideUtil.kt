@@ -47,8 +47,7 @@ object GuideUtil {
 
     fun show(activity: Activity, vararg steps: GuideStep) {
         // Mine: the launcher UI is hidden behind the Mine screen, so no tutorial overlay
-        if (com.mine.instant.MineFlow.ENABLED) return
-        val dataStore = activity.applicationContext.appSettingsDataStore
+            val dataStore = activity.applicationContext.appSettingsDataStore
         scope.launch {
             val shown = dataStore.data.first().guide.shownTags.toSet()
             val pending = steps.filter { it.tag.id !in shown }
