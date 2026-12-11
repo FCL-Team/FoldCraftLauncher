@@ -117,6 +117,11 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
         fun getInstance(): MainActivity {
             return instance.get()!!
         }
+
+        /** null, если MainActivity не создавалась (запуск игры из Mine). */
+        @JvmStatic
+        fun getInstanceOrNull(): MainActivity? =
+            if (::instance.isInitialized) instance.get() else null
     }
 
     lateinit var binding: ActivityMainBinding
@@ -943,7 +948,7 @@ class MainActivity : FCLActivity(), OnSelectListener, View.OnClickListener {
      * 启动指定版本（null 表示当前选中版本，与启动按钮一致）；
      * 控制器未初始化时提示并晃动启动按钮
      */
-    private fun launchVersion(versionId: String?) {
+    fun launchVersion(versionId: String?) {
         val selectedProfile = Profiles.getSelectedProfile()
         // 版本仓库仍在后台加载：此时无法校验版本，提示后中止
         if (!selectedProfile.repository.isLoaded) {

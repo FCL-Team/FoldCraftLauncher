@@ -402,9 +402,11 @@ class LauncherHelper(
             intent.putExtras(bundle)
             LOG.log(Level.INFO, "Start JVMActivity!")
             context.startActivity(intent)
-            if (MainActivity.getInstance().shouldPlayVideo()) {
-                MainActivity.getInstance().mediaPlayer = null
-                MainActivity.getInstance().binding.videoView.stopPlayback()
+            MainActivity.getInstanceOrNull()?.let { main ->
+                if (main.shouldPlayVideo()) {
+                    main.mediaPlayer = null
+                    main.binding.videoView.stopPlayback()
+                }
             }
             if (context.getSharedPreferences("launcher", Context.MODE_PRIVATE)
                     .getBoolean("autoExitLauncher", false)
@@ -595,7 +597,7 @@ class LauncherHelper(
                         // 跳转失败同样取消启动，避免退化成用户未选择的“继续启动”
                         withContext(Dispatchers.Main) {
                             runCatching {
-                                MainActivity.getInstance().binding.manage.isSelected = true
+                                MainActivity.getInstanceOrNull()?.binding?.manage?.isSelected = true
                                 val tabLayout = UIManager.instance.manageUI.tabLayout
                                 tabLayout.selectTab(tabLayout.getTabAt(2))
                             }.onFailure {
