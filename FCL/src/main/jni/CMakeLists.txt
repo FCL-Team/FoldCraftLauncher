@@ -155,6 +155,7 @@ add_library(
     jvm_hooks/lwjgl_dlopen_hook.c
     native_hooks/exit_hook.c
     native_hooks/chmod_hook.c
+    native_hooks/crash_log_hook.c
     native_hooks/sdl_hook.c
     native_hooks/sdl_dlopen_hook.c
 )

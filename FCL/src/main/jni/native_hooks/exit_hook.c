@@ -34,13 +34,19 @@ static void custom_atexit() {
 
 
 static void create_hooks(bytehook_hook_all_t bytehook_hook_all_p) {
-    bytehook_stub_t stub_exit = bytehook_hook_all_p(NULL, "exit", &custom_exit, NULL, NULL);
-    printf("Successfully initialized exit hook, stub: %p", stub_exit);
+    bytehook_stub_t stub_exit = bytehook_hook_all_p(NULL, "exit", (void *) &custom_exit, NULL, NULL);
+    if (stub_exit == NULL) {
+        FCL_LOG("Failed to initialize exit hook");
+    } else {
+        FCL_LOG("Successfully initialized exit hook, stub: %p", stub_exit);
+    }
     // Only apply chmod hooks on devices where the game directory is in games/PojavLauncher
     // which is below API 29
     if(android_get_device_api_level() < 29) {
         create_chmod_hooks(bytehook_hook_all_p);
     }
+    // 把 bionic / ART / linker 的致命错误转发到游戏日志
+    create_crash_log_hooks(bytehook_hook_all_p);
     // SDL3 集成：hook SDL_Init 通知启动器初始化、窗口复用、EGL 兼容等
     create_sdl_hooks(bytehook_hook_all_p);
     // 隔离游戏 JVM 加载 libSDL3.so 时的 JNI_OnLoad，避免双 VM 边界被破坏
