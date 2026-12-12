@@ -11,6 +11,7 @@ import android.util.AttributeSet
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.TextureView
+import android.view.View
 import android.view.ViewConfiguration
 import com.tungsten.fclcore.util.Logging
 import java.util.concurrent.CountDownLatch
@@ -79,10 +80,19 @@ class SkinViewer @JvmOverloads constructor(
     @Volatile
     private var resumeRequested = false
 
+    /** 帧循环检测到 eglSwapBuffers 失败（EGL surface 失效），待下次恢复时重建渲染线程 */
+    @Volatile
+    private var eglInvalid = false
+
     // EGL 资源（仅渲染线程访问）
     private var eglDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext = EGL14.EGL_NO_CONTEXT
     private var eglSurface = EGL14.EGL_NO_SURFACE
+
+    // 当前可用的 surface（UI 线程维护），窗口/可见性恢复时据此重建渲染线程
+    private var surfaceTexture: SurfaceTexture? = null
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
 
     init {
         isOpaque = false
@@ -97,14 +107,29 @@ class SkinViewer @JvmOverloads constructor(
         this.density = density
     }
 
+    /**
+     * 请求恢复出帧：surface 就绪而渲染线程已退出时重建渲染线程，
+     * 否则直接恢复帧循环（surface 未就绪时由 onSurfaceTextureAvailable 重放该请求）。
+     */
     fun onResume() {
         resumeRequested = true
-        renderHandler?.post { startFrameLoop() }
+        ensureRendering()
     }
 
     fun onPause() {
         resumeRequested = false
         renderHandler?.post { stopFrameLoop() }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (windowVisibility == View.VISIBLE) ensureRendering()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        // 熄屏/切后台期间 surface 可能被销毁且渲染线程已退出，窗口重新可见时兜底重建
+        if (visibility == View.VISIBLE) ensureRendering()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -206,14 +231,26 @@ class SkinViewer @JvmOverloads constructor(
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        surfaceTexture = surface
+        surfaceWidth = width
+        surfaceHeight = height
         startRenderThread(surface, width, height)
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-        renderHandler?.post { renderer?.onSurfaceChanged(width, height) }
+        surfaceTexture = surface
+        surfaceWidth = width
+        surfaceHeight = height
+        if (renderThread == null) {
+            // 渲染线程已退出（初始化失败或销毁竞态）时重建，避免尺寸回调落空后永久无帧
+            startRenderThread(surface, width, height)
+        } else {
+            renderHandler?.post { renderer?.onSurfaceChanged(width, height) }
+        }
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        surfaceTexture = null
         stopRenderThread()
         return true
     }
@@ -223,20 +260,43 @@ class SkinViewer @JvmOverloads constructor(
 
     // ---- 渲染线程管理 ----
 
+    /** surface 就绪时确保渲染线程存在并出帧（可重复调用，surface 未就绪时什么都不做） */
+    private fun ensureRendering() {
+        val surface = surfaceTexture ?: return
+        if (eglInvalid && renderThread != null) {
+            eglInvalid = false
+            stopRenderThread()
+        }
+        if (renderThread == null) {
+            startRenderThread(surface, surfaceWidth, surfaceHeight)
+        } else if (resumeRequested) {
+            renderHandler?.post { startFrameLoop() }
+        }
+    }
+
     private fun startRenderThread(surface: SurfaceTexture, width: Int, height: Int) {
+        if (renderThread != null) {
+            return
+        }
         val thread = HandlerThread("SkinRenderThread")
         thread.start()
         renderThread = thread
         val handler = Handler(thread.looper)
         renderHandler = handler
         handler.post {
+            // surface 在初始化前又被销毁/重建时，该线程已作废
+            if (renderThread !== thread) {
+                thread.quitSafely()
+                return@post
+            }
             if (!initEGL(surface)) {
                 Logging.LOG.warning("SkinViewer: EGL init failed")
-                releaseRenderThread()
+                releaseRenderThread(thread)
                 return@post
             }
             renderer?.onSurfaceCreated()
             renderer?.onSurfaceChanged(width, height)
+            eglInvalid = false
             setupFrameLoop()
             if (resumeRequested) {
                 startFrameLoop()
@@ -265,13 +325,15 @@ class SkinViewer @JvmOverloads constructor(
         }
     }
 
-    /** EGL 初始化失败时由渲染线程自行清理退出 */
-    private fun releaseRenderThread() {
+    /** EGL 初始化失败时由渲染线程自行清理退出；仅在字段仍指向该线程时清空，避免误伤重建后的新线程 */
+    private fun releaseRenderThread(thread: HandlerThread) {
         stopFrameLoop()
         releaseEGL()
-        renderThread?.quitSafely()
-        renderThread = null
-        renderHandler = null
+        if (renderThread === thread) {
+            renderThread = null
+            renderHandler = null
+        }
+        thread.quitSafely()
     }
 
     private fun initEGL(surface: SurfaceTexture): Boolean {
@@ -366,7 +428,9 @@ class SkinViewer @JvmOverloads constructor(
                         try {
                             renderer?.onDrawFrame(delta)
                             if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
-                                // surface 已失效，停止出帧
+                                // EGL surface 已失效：停止出帧并标记待重建，等可见性/尺寸/生命周期回调自愈
+                                Logging.LOG.warning("SkinViewer: eglSwapBuffers failed, recreate EGL on next resume")
+                                eglInvalid = true
                                 stopFrameLoop()
                                 return
                             }
