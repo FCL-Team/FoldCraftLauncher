@@ -88,8 +88,13 @@ static void *logger_thread() {
         _s = read(fclFd[0], buffer, sizeof(buffer) - 1);
         if (_s < 0) {
             __android_log_print(ANDROID_LOG_ERROR, "FCL", "Failed to read log!");
+            // fclFd[1] 在 redirectStdio 里已经关闭，重复 close 可能误关复用的 fd
             close(fclFd[0]);
-            close(fclFd[1]);
+            (*vm)->DetachCurrentThread(vm);
+            return NULL;
+        } else if (_s == 0) {
+            // 写端已全部关闭（JVM 退出），不再空转
+            close(fclFd[0]);
             (*vm)->DetachCurrentThread(vm);
             return NULL;
         } else {
