@@ -18,6 +18,7 @@ import com.tungsten.fcl.control.FCLInput;
 import com.tungsten.fcl.control.GameMenu;
 import com.tungsten.fcl.control.GestureMode;
 import com.tungsten.fcl.control.MouseMoveMode;
+import com.tungsten.fcl.control.TouchClickDetector;
 import com.mio.util.AndroidUtilKt;
 import com.tungsten.fcl.setting.MenuSetting;
 import com.tungsten.fclauncher.bridge.FCLBridge;
@@ -62,6 +63,9 @@ public class TouchPad extends View {
     // 触摸坐标全程 float：中途取整会让慢移时的小步长增量整体丢失，转视角顿挫
     private float downX;
     private float downY;
+    // 捕获态手势起点：MOVE 中 downX/downY 会随逐帧增量推进，点击判定的总位移须用按下位置
+    private float gestureDownX;
+    private float gestureDownY;
     private long downTime;
     private float initialX;
     private float initialY;
@@ -243,9 +247,9 @@ public class TouchPad extends View {
                         break;
                     case MotionEvent.ACTION_CANCEL:
                     case MotionEvent.ACTION_UP:
-                        if (System.currentTimeMillis() - downTime <= 100
-                                && Math.abs(event.getX() - downX) <= 10
-                                && Math.abs(event.getY() - downY) <= 10) {
+                        if (TouchClickDetector.isClick(gameMenu.getMenuSetting(), getContext(),
+                                System.currentTimeMillis() - downTime,
+                                event.getX() - downX, event.getY() - downY)) {
                             gameMenu.getInput().sendKeyEvent(FCLInput.MOUSE_LEFT, true);
                             gameMenu.getInput().sendKeyEvent(FCLInput.MOUSE_LEFT, false);
                         }
@@ -271,6 +275,8 @@ public class TouchPad extends View {
                     currentPointerID = event.getPointerId(0);
                     downX = event.getX();
                     downY = event.getY();
+                    gestureDownX = downX;
+                    gestureDownY = downY;
                     downTime = System.currentTimeMillis();
                     acceleratedDistance = 0;
                     lastMoveTime = event.getEventTime();
@@ -285,6 +291,8 @@ public class TouchPad extends View {
                         cursorMode = gameMenu.getCursorMode();
                         downX = pointerIndex == -1 ? event.getX() : event.getX(pointerIndex);
                         downY = pointerIndex == -1 ? event.getY() : event.getY(pointerIndex);
+                        gestureDownX = downX;
+                        gestureDownY = downY;
                         acceleratedDistance = 0;
                         lastMoveTime = event.getEventTime();
                         break;
@@ -294,6 +302,8 @@ public class TouchPad extends View {
                         currentPointerID = event.getPointerId(0);
                         downX = event.getX();
                         downY = event.getY();
+                        gestureDownX = downX;
+                        gestureDownY = downY;
                         acceleratedDistance = 0;
                         lastMoveTime = event.getEventTime();
                         break;
@@ -326,9 +336,10 @@ public class TouchPad extends View {
                     }
                     shouldBeDown = false;
                     currentPointerID = -1;
-                    if (System.currentTimeMillis() - downTime <= 100
-                            && Math.abs(event.getX() - downX) <= 10
-                            && Math.abs(event.getY() - downY) <= 10) {
+                    // 捕获态 MOVE 会推进 downX/downY，点击判定的总位移取手势起点
+                    if (TouchClickDetector.isClick(gameMenu.getMenuSetting(), getContext(),
+                            System.currentTimeMillis() - downTime,
+                            event.getX() - gestureDownX, event.getY() - gestureDownY)) {
                         if (!gameMenu.getMenuSetting().isDisableGesture()) {
                             if (getGestureMode() == GestureMode.BUILD) {
                                 gameMenu.getInput().sendKeyEvent(FCLInput.MOUSE_RIGHT, true);

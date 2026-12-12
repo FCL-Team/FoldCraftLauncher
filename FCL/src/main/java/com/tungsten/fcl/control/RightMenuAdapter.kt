@@ -43,7 +43,8 @@ enum class RightMenuTag {
 
     // 手势
     DISABLE_GESTURE, GESTURE_MODE, DISABLE_LEFT_TOUCH, SLIDE_ACCELERATION, DISTANCE_ACCELERATION,
-    SIMULTANEOUS_VIEW_CONTROL,
+    SIMULTANEOUS_VIEW_CONTROL, TOUCH_CLICK_MIN_MS, TOUCH_CLICK_MAX_MS, TOUCH_CLICK_TOLERANCE_X,
+    TOUCH_CLICK_TOLERANCE_Y, TOUCH_CLICK_RESET,
 
     // 鼠标
     MOUSE_MODE, MOUSE_SENSITIVITY, MOUSE_CURSOR_SENSITIVITY, MOUSE_SIZE,
@@ -251,6 +252,26 @@ class RightMenuAdapter(
                 { menuSetting.itemBarHeight * 100 / screenHeight },
                 RightMenuTag.ITEM_BAR_HEIGHT,
                 "%"
+            ),
+            Row.SeekBarRow(
+                R.string.menu_settings_touch_click_min_duration, 200, 0,
+                { menuSetting.touchClickMinMs }, RightMenuTag.TOUCH_CLICK_MIN_MS, "ms"
+            ),
+            Row.SeekBarRow(
+                R.string.menu_settings_touch_click_max_duration, 350, 30,
+                { menuSetting.touchClickMaxMs }, RightMenuTag.TOUCH_CLICK_MAX_MS, "ms"
+            ),
+            Row.SeekBarRow(
+                R.string.menu_settings_touch_click_tolerance_x, 30, 0,
+                { menuSetting.touchClickToleranceXDp }, RightMenuTag.TOUCH_CLICK_TOLERANCE_X, "dp"
+            ),
+            Row.SeekBarRow(
+                R.string.menu_settings_touch_click_tolerance_y, 30, 0,
+                { menuSetting.touchClickToleranceYDp }, RightMenuTag.TOUCH_CLICK_TOLERANCE_Y, "dp"
+            ),
+            Row.ButtonRow(
+                R.string.menu_settings_touch_click_reset,
+                listOf(R.string.menu_settings_touch_click_reset_button to RightMenuTag.TOUCH_CLICK_RESET)
             )
         )
 
