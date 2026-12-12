@@ -183,6 +183,10 @@ class SkinRenderer(context: Context) {
     }
 
     fun onSurfaceChanged(width: Int, height: Int) {
+        // surface 尺寸为 0 时开不出有效 viewport，宽高比还会污染投影矩阵，跳过等下一个有效尺寸
+        if (width <= 0 || height <= 0) {
+            return
+        }
         GLES20.glViewport(0, 0, width, height)
         Matrix.perspectiveM(projMatrix, 0, FOV, width.toFloat() / height, NEAR_PLANE, FAR_PLANE)
     }
