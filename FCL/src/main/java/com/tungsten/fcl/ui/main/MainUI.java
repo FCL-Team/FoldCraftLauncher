@@ -130,16 +130,19 @@ public class MainUI extends FCLCommonUI implements View.OnClickListener {
     @Override
     public void onPause() {
         super.onPause();
+        // 只停止出帧，不改可见性：GONE 会销毁 SurfaceTexture 与 EGL 上下文，
+        // 熄屏/切后台回到前台需完整重建，重建失败时皮肤会一直空白
         if (skinViewer != null) {
             skinViewer.onPause();
-            skinViewer.setVisibility(View.GONE);
         }
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        if (skinViewer != null && isShowing() && !ThemeEngine.getInstance().getTheme().isCloseSkinModel()) {
+        // 不依赖 isShowing()：Activity 恢复时页面可能尚未重新布局，错过这次就再没有恢复入口；
+        // skinViewer 未挂载 surface 时 onResume 本身无副作用
+        if (skinViewer != null && !ThemeEngine.getInstance().getTheme().isCloseSkinModel()) {
             skinViewer.setVisibility(View.VISIBLE);
             skinViewer.onResume();
         }
