@@ -1273,6 +1273,15 @@ public class GameMenu implements MenuCallback, FCLBridgeCallback {
             case FORCE_RESOLUTION_SIZE:
                 editForceResolutionSize();
                 break;
+            case TOUCH_CLICK_RESET:
+                menuSetting.setTouchClickMinMs(MenuSetting.DEFAULT_TOUCH_CLICK_MIN_MS);
+                menuSetting.setTouchClickMaxMs(MenuSetting.DEFAULT_TOUCH_CLICK_MAX_MS);
+                menuSetting.setTouchClickToleranceXDp(MenuSetting.DEFAULT_TOUCH_CLICK_TOLERANCE_X_DP);
+                menuSetting.setTouchClickToleranceYDp(MenuSetting.DEFAULT_TOUCH_CLICK_TOLERANCE_Y_DP);
+                if (rightMenuAdapter != null) {
+                    rightMenuAdapter.rebuild();
+                }
+                break;
             case FORCE_EXIT: {
                 FCLAlertDialog.Builder builder = new FCLAlertDialog.Builder(activity);
                 builder.setAlertLevel(FCLAlertDialog.AlertLevel.ALERT);
@@ -1587,6 +1596,18 @@ public class GameMenu implements MenuCallback, FCLBridgeCallback {
                 break;
             case GYRO_SENSITIVITY_Y:
                 menuSetting.setGyroscopeSensitivityY(progress / 10);
+                break;
+            case TOUCH_CLICK_MIN_MS:
+                menuSetting.setTouchClickMinMs(progress);
+                break;
+            case TOUCH_CLICK_MAX_MS:
+                menuSetting.setTouchClickMaxMs(progress);
+                break;
+            case TOUCH_CLICK_TOLERANCE_X:
+                menuSetting.setTouchClickToleranceXDp(progress);
+                break;
+            case TOUCH_CLICK_TOLERANCE_Y:
+                menuSetting.setTouchClickToleranceYDp(progress);
                 break;
         }
     }

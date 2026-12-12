@@ -617,6 +617,12 @@
     <string name="menu_settings_slide_acceleration">滑动加速</string>
     <string name="menu_settings_distance_acceleration">距离加速</string>
     <string name="menu_settings_simultaneous_view_control">同时控制视角</string>
+    <string name="menu_settings_touch_click_min_duration">最短点击时长</string>
+    <string name="menu_settings_touch_click_max_duration">最长点击时长</string>
+    <string name="menu_settings_touch_click_tolerance_x">水平点击容差</string>
+    <string name="menu_settings_touch_click_tolerance_y">垂直点击容差</string>
+    <string name="menu_settings_touch_click_reset">点击判定</string>
+    <string name="menu_settings_touch_click_reset_button">恢复默认</string>
     <string name="menu_settings_capture_pointer_key">指针捕获切换键</string>
     <string name="menu_settings_ime_toggle_key">输入法切换键</string>
     <string name="menu_settings_key_modifier">修饰键</string>

@@ -26,6 +26,7 @@ import com.tungsten.fcl.control.GameMenu;
 import com.tungsten.fcl.control.GameTextSender;
 import com.tungsten.fcl.control.GestureMode;
 import com.tungsten.fcl.control.MouseMoveMode;
+import com.tungsten.fcl.control.TouchClickDetector;
 import com.tungsten.fcl.control.data.BaseInfoData;
 import com.tungsten.fcl.control.data.ButtonEventData;
 import com.tungsten.fcl.control.data.ControlButtonData;
@@ -497,7 +498,12 @@ public class ControlButton extends AppCompatButton implements CustomView {
                         handleSwipeMove(event);
                     }
                     handleMoveEvent(event);
-                    if ((Math.abs(event.getX() - downX) > 2 || Math.abs(event.getY() - downY) > 2) && System.currentTimeMillis() - downTime < 400) {
+                    // 位移超过点击容差即不再算点击，同时撤掉长按计时，避免出现既非点击也非长按的死区
+                    float clickToleranceX = TouchClickDetector.toleranceXPx(menu.getMenuSetting(), getContext());
+                    float clickToleranceY = TouchClickDetector.toleranceYPx(menu.getMenuSetting(), getContext());
+                    if ((Math.abs(event.getX() - downX) > clickToleranceX
+                            || Math.abs(event.getY() - downY) > clickToleranceY)
+                            && System.currentTimeMillis() - downTime < 400) {
                         handler.removeCallbacks(runnable);
                     }
                     break;
@@ -529,9 +535,9 @@ public class ControlButton extends AppCompatButton implements CustomView {
                     if (longPress) {
                         handleUpAfterLongPressEvent();
                     }
-                    if (System.currentTimeMillis() - downTime <= 100
-                            && Math.abs(event.getX() - downX) <= 10
-                            && Math.abs(event.getY() - downY) <= 10) {
+                    if (TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
+                            System.currentTimeMillis() - downTime,
+                            event.getX() - downX, event.getY() - downY)) {
                         handleClickEvent(!clickEvent);
                         clickCount++;
                         if (clickCount == 1) {
