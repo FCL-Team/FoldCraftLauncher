@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 public class UpdateChecker {
 
+    public static final String OFFICIAL_PACKAGE_NAME = "com.tungsten.fcl";
     public static final String UPDATE_CHECK_URL = "https://raw.githubusercontent.com/FCL-Team/FoldCraftLauncher/main/version_map.json";
     public static final String UPDATE_CHECK_URL_CN = "https://gitee.com/fcl-team/FCL-Repo/raw/main/res/version_map.json";
 
@@ -83,7 +84,14 @@ public class UpdateChecker {
         return check(context, false, false);
     }
 
+    public static boolean isOfficialPackage(Context context) {
+        return context != null && OFFICIAL_PACKAGE_NAME.equals(context.getPackageName());
+    }
+
     public Task<?> check(Context context, boolean showBeta, boolean showAlert) {
+        if (!isOfficialPackage(context)) {
+            return Task.runAsync(() -> {});
+        }
         if (!checking.compareAndSet(false, true)) {
             return Task.runAsync(() -> {});
         }
