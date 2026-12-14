@@ -96,14 +96,16 @@ public class RemoteModDownloadPage extends FCLPage implements View.OnClickListen
 
             return dependencies;
         }).whenComplete(Schedulers.androidUIThread(), (result, exception) -> {
-            setLoading(false, !result.isEmpty());
-            if (exception == null) {
-                if (!result.isEmpty()) {
-                    loadDependencyList(result);
-                }
-            } else {
+            if (exception != null) {
+                // 异常时 result 为 null，先判定失败再访问结果，避免空指针吞掉重试入口
                 setFailed();
                 Toast.makeText(getContext(), getContext().getString(R.string.download_failed_refresh), Toast.LENGTH_SHORT).show();
+                return;
+            }
+            boolean hasDependency = !result.isEmpty();
+            setLoading(false, hasDependency);
+            if (hasDependency) {
+                loadDependencyList(result);
             }
         }).start();
     }
@@ -172,9 +174,7 @@ public class RemoteModDownloadPage extends FCLPage implements View.OnClickListen
         Schedulers.androidUIThread().execute(() -> {
             progressBar.setVisibility(loading ? View.VISIBLE : View.GONE);
             dependencyLayout.setVisibility(loading || !hasDependency ? View.GONE : View.VISIBLE);
-            if (loading) {
-                retry.setVisibility(View.GONE);
-            }
+            retry.setVisibility(View.GONE);
         });
     }
 
