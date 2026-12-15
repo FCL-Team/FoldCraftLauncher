@@ -15,21 +15,50 @@
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintWidth_percent="0.7" />
 
-    <ScrollView
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/log_list"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:clipToPadding="false"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintHorizontal_bias="0"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/title"
-        app:layout_constraintWidth_percent="0.7">
+        app:layout_constraintWidth_percent="0.7" />
 
-        <com.tungsten.fcllibrary.component.view.FCLTextView
-            android:id="@+id/error"
-            style="@style/FCLCrashErrorText" />
+    <com.tungsten.fcllibrary.component.view.FCLProgressBar
+        android:id="@+id/log_loading"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:indeterminate="true"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@+id/log_list"
+        app:layout_constraintEnd_toEndOf="@+id/log_list"
+        app:layout_constraintStart_toStartOf="@+id/log_list"
+        app:layout_constraintTop_toTopOf="@+id/log_list" />
 
-    </ScrollView>
+    <com.tungsten.fcllibrary.component.view.FCLTextView
+        android:id="@+id/log_status"
+        style="@style/FCLCrashErrorText"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@+id/log_list"
+        app:layout_constraintEnd_toEndOf="@+id/log_list"
+        app:layout_constraintStart_toStartOf="@+id/log_list"
+        app:layout_constraintTop_toTopOf="@+id/log_list" />
+
+    <com.tungsten.fcl.activity.CrashLogScrollBar
+        android:id="@+id/log_scrollbar"
+        android:layout_width="24dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toBottomOf="@+id/log_list"
+        app:layout_constraintEnd_toEndOf="@+id/log_list"
+        app:layout_constraintTop_toTopOf="@+id/log_list" />
 
     <View
         android:id="@+id/split"
