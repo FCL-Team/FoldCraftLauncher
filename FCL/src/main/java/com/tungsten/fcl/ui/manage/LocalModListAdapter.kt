@@ -162,7 +162,7 @@ class LocalModListAdapter(
         val theme = ThemeEngine.getInstance().getTheme()
         binding.parent.backgroundTintList = ColorStateList(
             arrayOf<IntArray?>(intArrayOf()),
-            intArrayOf(if (selected) theme.color else theme.ltColor)
+            intArrayOf(if (selected) theme.getColor() else theme.ltColor)
         )
         binding.check.buttonTintList = ColorStateList(
             checkStates,
