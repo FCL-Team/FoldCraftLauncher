@@ -68,6 +68,7 @@ object RendererManager {
             Renderer.ID_ZINK,
             "",
             "26.3-snapshot-3",
+            pojavRendererId = "mesa_gallium_zink",
             displayMaxMCver = "26.2"
         )
 
@@ -87,11 +88,11 @@ object RendererManager {
 
         RENDERER_VIRGL = Renderer(
             "VirGL", "Mesa 26.3.2 VirGL (EGL)", "libglxshim.so", "libEGL_mesa.so",
-            "", null, null, Renderer.ID_VIRGL
+            "", null, null, Renderer.ID_VIRGL, pojavRendererId = "mesa_gallium_virgl"
         )
         RENDERER_FREEDRENO = Renderer(
             "Freedreno", "Mesa 26.3.2 Freedreno (EGL)", "libglxshim.so", "libEGL_mesa.so",
-            "", null, null, Renderer.ID_FREEDRENO
+            "", null, null, Renderer.ID_FREEDRENO, pojavRendererId = "mesa_gallium_freedreno"
         )
 
         // SFPEW 兼容层对内置 MG 硬编码启用，组合后无 MC 版本下界（旧版固定管线由层补齐），

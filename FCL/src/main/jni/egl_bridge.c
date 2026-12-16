@@ -69,9 +69,7 @@ EXTERNAL_API void pojavTerminate() {
         virglEglTerminate();
         return;
     }
-    if (pojav_environ->config_renderer == RENDERER_GL4ES ||
-        pojav_environ->config_renderer == RENDERER_MESA_GALLIUM_ZINK ||
-        pojav_environ->config_renderer == RENDERER_MESA_GALLIUM_FREEDRENO) {
+    if (pojav_environ->config_renderer == RENDERER_GL4ES || pojav_environ->mesa) {
         gl_terminate();
         return;
     }
@@ -247,58 +245,82 @@ void load_vulkan() {
     set_vulkan_ptr(vulkan_ptr);
 }
 
+int pojavConfigureRenderer(void) {
+    const char *renderer = getenv("POJAV_RENDERER");
+    pojav_environ->renderer_configured = false;
+    pojav_environ->mesa = false;
+    pojav_environ->osmesa = false;
+    pojav_environ->desktop_gl = false;
+    pojav_environ->gles = false;
+    pojav_environ->zink = false;
+    pojav_environ->config_renderer = 0;
+    if (!renderer) return -1;
+
+    bool custom = !strcmp(renderer, "mesa_custom") || !strcmp(renderer, "osmesa_custom");
+    pojav_environ->mesa = !strcmp(renderer, "mesa_custom") || !strncmp(renderer, "mesa_gallium_", 13);
+    pojav_environ->osmesa = !strcmp(renderer, "osmesa_custom") || !strncmp(renderer, "osmesa_gallium_", 15);
+    const char *driver = NULL;
+    if (custom) {
+        driver = getenv("GALLIUM_DRIVER_PLUGIN");
+        if (!driver || !*driver) {
+            fprintf(stderr, "%s requires GALLIUM_DRIVER_PLUGIN\n", renderer);
+            return -1;
+        }
+    } else if (pojav_environ->mesa) {
+        driver = renderer + 13;
+    } else if (pojav_environ->osmesa) {
+        driver = renderer + 15;
+    }
+    if (driver && *driver) {
+        pojav_environ->desktop_gl = true;
+        if (!strcmp(driver, "virgl") || !strcmp(driver, "virpipe")) {
+            pojav_environ->config_renderer = pojav_environ->mesa
+                    ? RENDERER_MESA_GALLIUM_VIRGL : RENDERER_OSMESA_GALLIUM_VIRGL;
+            setenv("GALLIUM_DRIVER", "virpipe", 1);
+            if (pojav_environ->mesa) setenv("MESA_LOADER_DRIVER_OVERRIDE", "virpipe", 1);
+        } else {
+            pojav_environ->config_renderer = pojav_environ->mesa
+                    ? RENDERER_MESA_CUSTOM : RENDERER_OSMESA_CUSTOM;
+            setenv("GALLIUM_DRIVER", driver, 1);
+            if (!strcmp(driver, "zink")) {
+                pojav_environ->zink = true;
+                if (pojav_environ->mesa) pojav_environ->config_renderer = RENDERER_MESA_GALLIUM_ZINK;
+                setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1);
+            } else if (!strcmp(driver, "freedreno")) {
+                if (pojav_environ->mesa) pojav_environ->config_renderer = RENDERER_MESA_GALLIUM_FREEDRENO;
+                setenv("MESA_LOADER_DRIVER_OVERRIDE", "kgsl", 1);
+            }
+        }
+    } else if (!strncmp(renderer, "opengles", 8)) {
+        pojav_environ->config_renderer = RENDERER_GL4ES;
+        pojav_environ->desktop_gl = !strncmp(renderer, "opengles3_desktopgl", 19);
+        pojav_environ->gles = !pojav_environ->desktop_gl;
+    } else {
+        fprintf(stderr, "Unsupported renderer: %s\n", renderer);
+        return -1;
+    }
+    pojav_environ->renderer_configured = true;
+    return 0;
+}
+
 int pojavInitOpenGL() {
+    if (pojavConfigureRenderer() != 0) return -1;
     // Only affects GL4ES as of now
     const char *forceVsync = getenv("FORCE_VSYNC");
     if (forceVsync && !strcmp(forceVsync, "true"))
         pojav_environ->force_vsync = true;
 
-    const char *renderer = getenv("POJAV_RENDERER");
-    if (!renderer) return -1;
-    if (!strcmp(renderer, "mesa_gallium_virgl")) {
-        pojav_environ->config_renderer = RENDERER_MESA_GALLIUM_VIRGL;
-        setenv("GALLIUM_DRIVER", "virpipe", 1);
+    if (pojav_environ->config_renderer == RENDERER_MESA_GALLIUM_VIRGL) {
         return virglEglInit() ? 0 : -1;
     }
-    if (!strcmp(renderer, "osmesa_gallium_virgl")) {
-        pojav_environ->config_renderer = RENDERER_OSMESA_GALLIUM_VIRGL;
-        setenv("GALLIUM_DRIVER", "virpipe", 1);
+    if (pojav_environ->config_renderer == RENDERER_OSMESA_GALLIUM_VIRGL) {
         loadSymbolsVirGL();
         virglInit();
         return 0;
     }
-    if (!strncmp(renderer, "mesa_gallium_", 13)) {
-        if (!strcmp(renderer, "mesa_gallium_zink")) {
-            pojav_environ->config_renderer = RENDERER_MESA_GALLIUM_ZINK;
-            setenv("GALLIUM_DRIVER", "zink", 1);
-            setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1);
-            load_vulkan();
-        } else if (!strcmp(renderer, "mesa_gallium_freedreno")) {
-            pojav_environ->config_renderer = RENDERER_MESA_GALLIUM_FREEDRENO;
-            setenv("GALLIUM_DRIVER", "freedreno", 1);
-            setenv("MESA_LOADER_DRIVER_OVERRIDE", "kgsl", 1);
-        } else {
-            fprintf(stderr, "Unsupported EGL renderer: %s\n", renderer);
-            return -1;
-        }
-        set_gl_bridge_tbl();
-    } else if (!strncmp(renderer, "osmesa_gallium_", 15)) {
-        pojav_environ->config_renderer = RENDERER_OSMESA_GALLIUM;
-        if (!strcmp(renderer, "osmesa_gallium_zink")) {
-            setenv("GALLIUM_DRIVER", "zink", 1);
-            load_vulkan();
-        } else if (!strcmp(renderer, "osmesa_gallium_freedreno")) {
-            setenv("GALLIUM_DRIVER", "freedreno", 1);
-            setenv("MESA_LOADER_DRIVER_OVERRIDE", "kgsl", 1);
-        }
-        set_osm_bridge_tbl();
-    } else if (!strncmp(renderer, "opengles", 8)) {
-        pojav_environ->config_renderer = RENDERER_GL4ES;
-        set_gl_bridge_tbl();
-    } else {
-        fprintf(stderr, "Unsupported renderer: %s\n", renderer);
-        return -1;
-    }
+    if (pojav_environ->zink) load_vulkan();
+    if (pojav_environ->osmesa) set_osm_bridge_tbl();
+    else set_gl_bridge_tbl();
     if (!br_init || !br_init()) return -1;
     if (br_setup_window) br_setup_window();
     return 0;

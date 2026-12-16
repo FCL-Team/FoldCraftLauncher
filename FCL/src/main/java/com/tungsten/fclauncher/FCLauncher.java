@@ -14,6 +14,7 @@ import android.system.Os;
 import android.util.ArrayMap;
 
 import com.mio.data.Renderer;
+import com.mio.data.RendererEnvironment;
 import com.mio.device.VulkanCheckManager;
 import com.mio.plugin.DriverPlugin;
 import com.mio.plugin.FFmpegPlugin;
@@ -321,17 +322,6 @@ public class FCLauncher {
                 || renderer.isEqual(Renderer.ID_VIRGL) || renderer.isEqual(Renderer.ID_FREEDRENO));
     }
 
-    private static String rendererId(String id) {
-        switch (id) {
-            case "opengles3_desktopgl_zink_kopper": return "mesa_gallium_zink";
-            case "vulkan_zink": return "osmesa_gallium_zink";
-            case "gallium_virgl": return "osmesa_gallium_virgl";
-            case "gallium_freedreno": return "osmesa_gallium_freedreno";
-            case "custom_gallium": return "osmesa_gallium_custom";
-            default: return id;
-        }
-    }
-
     private static String pluginLibrary(Renderer renderer, String library) {
         if (library.isEmpty()) return library;
         File absolute = new File(library);
@@ -341,14 +331,6 @@ public class FCLauncher {
 
     private static void addRendererEnv(FCLConfig config, HashMap<String, String> envMap) {
         addRendererEnvInner(config, envMap);
-        String id = envMap.get("POJAV_RENDERER");
-        if (id != null) {
-            id = rendererId(id);
-            envMap.put("POJAV_RENDERER", id);
-            if (id.endsWith("_virgl")) {
-                envMap.putIfAbsent("VTEST_SOCKET_NAME", new File(config.getContext().getCacheDir(), ".virgl_test").getAbsolutePath());
-            }
-        }
         Renderer renderer = config.getRenderer();
         // SFPEW 兼容层（内置渲染器按 AAMC 硬编码规则默认启用、自带 FPE 者关闭；插件渲染器由高级设置开关控制）：
         // 包装后端与底座 EGL 同源（SFPEW_EGL=POJAVEXEC_EGL），native 桥按 SFPEW_LAYER 路由 makeCurrent/swap 生命周期
@@ -448,9 +430,6 @@ public class FCLauncher {
             if (!envMap.containsKey("MESA_GLSL_CACHE_DIR")) {
                 envMap.put("MESA_GLSL_CACHE_DIR", config.getContext().getCacheDir().getAbsolutePath());
             }
-            if ("gallium_virgl".equals(envMap.get("POJAV_RENDERER")) && !envMap.containsKey("VTEST_SOCKET_NAME")) {
-                envMap.put("VTEST_SOCKET_NAME", new File(config.getContext().getCacheDir(), ".virgl_test").getAbsolutePath());
-            }
             // 插件目录内带 virgl test server 时交给原生侧从该绝对路径加载（原生默认只在主 APK 目录找）
             File vts = new File(rendererLibPath(renderer), "libvirgl_test_server.so");
             if (vts.isFile()) {
@@ -531,6 +510,13 @@ public class FCLauncher {
             addRendererEnv(config, envMap);
         }
         addCustomEnv(config, envMap);
+        if (render) {
+            RendererEnvironment.configure(envMap, !config.getRenderer().getPath().isEmpty());
+            String driver = envMap.get("GALLIUM_DRIVER");
+            if ("virgl".equals(driver) || "virpipe".equals(driver)) {
+                envMap.putIfAbsent("VTEST_SOCKET_NAME", new File(config.getContext().getCacheDir(), ".virgl_test").getAbsolutePath());
+            }
+        }
         printTaskTitle(bridge, "Env Map");
         for (String key : envMap.keySet()) {
             log(bridge, "Env: " + key + "=" + envMap.get(key));
@@ -726,7 +712,7 @@ public class FCLauncher {
                 });
             }
             Renderer renderer = config.getRenderer();
-            if (rendererId(renderer.getPojavRendererId()).equals("mesa_gallium_virgl")) {
+            if ("virpipe".equals(Os.getenv("GALLIUM_DRIVER"))) {
                 for (String lib : new String[]{"libepoxy.so", "libvirglrenderer.so", "libvirgl_test_server.so"}) {
                     File dependency = new File(renderer.getPath(), lib);
                     if (dependency.isFile()) bridge.dlopen(dependency.getAbsolutePath());

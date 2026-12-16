@@ -79,16 +79,14 @@ static void gl4esi_get_display_dimensions(int *width, int *height) {
 }
 
 gl_render_window_t *gl_init_context(gl_render_window_t *share) {
-    const char *renderer = getenv("POJAV_RENDERER");
-    bool mesa = pojav_environ->config_renderer == RENDERER_MESA_GALLIUM_ZINK ||
-                pojav_environ->config_renderer == RENDERER_MESA_GALLIUM_FREEDRENO;
+    bool desktop_gl = pojav_environ->desktop_gl;
     gl_render_window_t *bundle = malloc(sizeof(gl_render_window_t));
     if (!bundle) return NULL;
     memset(bundle, 0, sizeof(gl_render_window_t));
     EGLint egl_attributes[] = {EGL_BLUE_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_RED_SIZE, 8, EGL_ALPHA_SIZE,
                                8, EGL_DEPTH_SIZE, 24, EGL_SURFACE_TYPE,
                                EGL_WINDOW_BIT | EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
-                               mesa ? EGL_OPENGL_BIT : EGL_OPENGL_ES2_BIT, EGL_NONE};
+                               desktop_gl ? EGL_OPENGL_BIT : EGL_OPENGL_ES2_BIT, EGL_NONE};
     EGLint num_configs = 0;
 
     if (eglChooseConfig_p(g_EglDisplay, egl_attributes, NULL, 0, &num_configs) != EGL_TRUE) {
@@ -110,7 +108,7 @@ gl_render_window_t *gl_init_context(gl_render_window_t *share) {
 
     {
         EGLBoolean bindResult;
-        if (mesa || (renderer && strncmp(renderer, "opengles3_desktopgl", 19) == 0)) {
+        if (desktop_gl) {
             printf("EGLBridge: Binding to desktop OpenGL\n");
             bindResult = eglBindAPI_p(EGL_OPENGL_API);
         } else {
@@ -136,7 +134,7 @@ gl_render_window_t *gl_init_context(gl_render_window_t *share) {
     };
     bundle->context = bridge_eglCreateContext(g_EglDisplay, bundle->config,
                                               share == NULL ? EGL_NO_CONTEXT : share->context,
-                                              mesa ? mesa_context_attributes : egl_context_attributes);
+                                              desktop_gl ? mesa_context_attributes : egl_context_attributes);
 
     if (bundle->context == EGL_NO_CONTEXT) {
         __android_log_print(ANDROID_LOG_ERROR, g_LogTag,

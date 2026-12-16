@@ -9,8 +9,10 @@
 #define RENDERER_MESA_GALLIUM_VIRGL 11
 #define RENDERER_MESA_GALLIUM_SOFTPIPE 12
 #define RENDERER_MESA_GALLIUM_FREEDRENO 14
+#define RENDERER_MESA_CUSTOM 15
 
-/* Generic OSMesa bridge for externally supplied Gallium drivers. */
-#define RENDERER_OSMESA_GALLIUM 13
+#define RENDERER_OSMESA_CUSTOM 13
+
+int pojavConfigureRenderer(void);
 
 #endif
