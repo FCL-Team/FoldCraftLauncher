@@ -44,7 +44,9 @@ bool dlsym_EGL() {
     char* gles = getenv("LIBGL_GLES");
     char* eglName = (strncmp(gles ? gles : "", "libGLESv2_angle.so", 18) == 0) ? "libEGL_angle.so" : getenv("POJAVEXEC_EGL");
     // 普通 dlopen 失败时 loader_dlopen 内部会改用逃逸命名空间重试（mesa 等随驱动一起打包的库）
-    void* dl_handle = loader_dlopen(eglName,"libEGL.so", RTLD_LOCAL|RTLD_LAZY);
+    const char *renderer = getenv("POJAV_RENDERER");
+    bool mesa = renderer && !strncmp(renderer, "mesa_gallium_", 13);
+    void* dl_handle = loader_dlopen(eglName, mesa ? NULL : "libEGL.so", RTLD_LOCAL|RTLD_LAZY);
     if(dl_handle == NULL) return false;
     eglGetProcAddress_p = dlsym(dl_handle, "eglGetProcAddress");
     if(eglGetProcAddress_p == NULL) {

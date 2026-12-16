@@ -196,7 +196,8 @@ public class FCLauncher {
         // SFPEW 兼容层开启时游戏 GL 符号经包装层句柄解析（LWJGL 按 libname 加载），底座渲染器只承担 EGL 与驱动
         String glLibName = RendererPlugin.isSfpewLayerEnabled(config.getRenderer())
                 ? FCLPath.NATIVE_LIB_DIR + "/libSimpleFPEWrapper.so"
-                : config.getRenderer().getGLPath();
+                : config.getRenderer().getPath().isEmpty() ? config.getRenderer().getGLPath()
+                : pluginLibrary(config.getRenderer(), config.getRenderer().getGlName());
         String[] args = new String[argList.size()];
         for (int i = 0; i < argList.size(); i++) {
             String a = argList.get(i);
@@ -205,7 +206,7 @@ public class FCLauncher {
             }
             a = a.replace("${natives_directory}", libraryPath);
             args[i] = a.replace("${gl_lib_name}", glLibName)
-                    .replace("${egl_lib_name}", config.getRenderer().getEGLPath());
+                    .replace("${egl_lib_name}", rendererEglPath(config));
         }
         return args;
     }
@@ -301,8 +302,53 @@ public class FCLauncher {
         }
     }
 
+    private static String rendererEglPath(FCLConfig config) {
+        if (isBundledMesa(config.getRenderer())) {
+            return new File(FCLPath.NATIVE_LIB_DIR, "libEGL_mesa.so").getAbsolutePath();
+        }
+        Renderer renderer = config.getRenderer();
+        if (!renderer.getPath().isEmpty()) {
+            String library = renderer.getEglName();
+            if (library.startsWith("/") || new File(renderer.getPath(), library).isFile()) {
+                return pluginLibrary(renderer, library);
+            }
+        }
+        return config.getRenderer().getEGLPath();
+    }
+
+    private static boolean isBundledMesa(Renderer renderer) {
+        return renderer.getPath().isEmpty() && (renderer.isEqual(Renderer.ID_ZINK)
+                || renderer.isEqual(Renderer.ID_VIRGL) || renderer.isEqual(Renderer.ID_FREEDRENO));
+    }
+
+    private static String rendererId(String id) {
+        switch (id) {
+            case "opengles3_desktopgl_zink_kopper": return "mesa_gallium_zink";
+            case "vulkan_zink": return "osmesa_gallium_zink";
+            case "gallium_virgl": return "osmesa_gallium_virgl";
+            case "gallium_freedreno": return "osmesa_gallium_freedreno";
+            case "custom_gallium": return "osmesa_gallium_custom";
+            default: return id;
+        }
+    }
+
+    private static String pluginLibrary(Renderer renderer, String library) {
+        if (library.isEmpty()) return library;
+        File absolute = new File(library);
+        if (absolute.isAbsolute() && absolute.isFile()) return library;
+        return new File(rendererLibPath(renderer), library.replaceFirst("^/+", "")).getAbsolutePath();
+    }
+
     private static void addRendererEnv(FCLConfig config, HashMap<String, String> envMap) {
         addRendererEnvInner(config, envMap);
+        String id = envMap.get("POJAV_RENDERER");
+        if (id != null) {
+            id = rendererId(id);
+            envMap.put("POJAV_RENDERER", id);
+            if (id.endsWith("_virgl")) {
+                envMap.putIfAbsent("VTEST_SOCKET_NAME", new File(config.getContext().getCacheDir(), ".virgl_test").getAbsolutePath());
+            }
+        }
         Renderer renderer = config.getRenderer();
         // SFPEW 兼容层（内置渲染器按 AAMC 硬编码规则默认启用、自带 FPE 者关闭；插件渲染器由高级设置开关控制）：
         // 包装后端与底座 EGL 同源（SFPEW_EGL=POJAVEXEC_EGL），native 桥按 SFPEW_LAYER 路由 makeCurrent/swap 生命周期
@@ -377,22 +423,22 @@ public class FCLauncher {
                 envMap.put("POJAV_RENDERER", renderer.getPojavRendererId());
             }
             String eglName = renderer.getEglName();
-            if (eglName.startsWith("/")) {
-                eglName = renderer.getPath() + eglName;
+            if (eglName.startsWith("/") || new File(renderer.getPath(), eglName).isFile()) {
+                eglName = pluginLibrary(renderer, eglName);
             }
             List<String> envList;
             envMap.put("POJAVEXEC_EGL", eglName);
             envList = renderer.getPojavEnv();
             if (envList != null) {
                 envList.forEach(env -> {
-                    String[] split = env.split("=");
+                    String[] split = env.split("=", 2);
                     if (split[0].equals("DLOPEN") || split.length < 2) {
                         return;
                     }
                     if (split[0].equals("LIB_MESA_NAME")) {
-                        envMap.put(split[0], renderer.getPath() + "/" + split[1]);
+                        envMap.put(split[0], pluginLibrary(renderer, split[1]));
                     } else if (split[0].equals("MESA_LIBRARY")) {
-                        envMap.put(split[0], renderer.getPath() + "/" + split[1]);
+                        envMap.put(split[0], pluginLibrary(renderer, split[1]));
                     } else {
                         envMap.put(split[0], split[1]);
                     }
@@ -435,17 +481,28 @@ public class FCLauncher {
             envMap.put("POJAV_RENDERER", "opengles3");
             envMap.put("POJAVEXEC_EGL", "libEGL.so");
         } else {
-            // VirGL/Freedreno 已剥离为插件（走上方提前返回）；此分支处理 ZINK 与 MobileGlues/SFPEW
-            if (renderer.isEqual(Renderer.ID_ZINK)) {
+            if (isBundledMesa(renderer)) {
                 envMap.put("MESA_GLSL_CACHE_DIR", config.getContext().getCacheDir().getAbsolutePath());
-                envMap.put("MESA_GL_VERSION_OVERRIDE", "4.6");
-                envMap.put("MESA_GLSL_VERSION_OVERRIDE", "460");
-                envMap.put("force_glsl_extensions_warn", "true");
+                if (renderer.isEqual(Renderer.ID_ZINK)) {
+                    envMap.put("MESA_GL_VERSION_OVERRIDE", "4.6");
+                    envMap.put("MESA_GLSL_VERSION_OVERRIDE", "460");
+                }
                 envMap.put("allow_higher_compat_version", "true");
                 envMap.put("allow_glsl_extension_directive_midshader", "true");
-                envMap.put("POJAV_RENDERER", "opengles3_desktopgl_zink_kopper");
+                String driver = renderer.isEqual(Renderer.ID_VIRGL) ? "virgl"
+                        : renderer.isEqual(Renderer.ID_FREEDRENO) ? "freedreno" : "zink";
+                envMap.put("POJAV_RENDERER", "mesa_gallium_" + driver);
+                envMap.put("GALLIUM_DRIVER", driver.equals("virgl") ? "virpipe" : driver);
+                envMap.put("MESA_LOADER_DRIVER_OVERRIDE", driver.equals("freedreno") ? "kgsl"
+                        : driver.equals("virgl") ? "virpipe" : driver);
+                if (driver.equals("virgl")) {
+                    envMap.put("LIBGL_ALWAYS_SOFTWARE", "true");
+                    envMap.put("SWRAST_NO_PRESENT", "true");
+                    envMap.put("MESA_GL_VERSION_OVERRIDE", "4.3");
+                    envMap.put("MESA_GLSL_VERSION_OVERRIDE", "430");
+                }
                 envMap.put("LIBGL_ES", "3");
-                envMap.put("POJAVEXEC_EGL", renderer.getEglName());
+                envMap.put("POJAVEXEC_EGL", rendererEglPath(config));
             } else if (renderer.isEqual(Renderer.ID_MOBILEGLUES)) {
                 envMap.put("POJAV_RENDERER", "opengles3_mobileglues");
                 envMap.put("LIBGL_ES", "3");
@@ -649,32 +706,55 @@ public class FCLauncher {
         return returnValue;
     }
 
-    private static void setupGraphicAndSoundEngine(FCLConfig config, FCLBridge bridge) {
+    private static void setupGraphicAndSoundEngine(FCLConfig config, FCLBridge bridge) throws IOException {
         String nativeDir = config.getContext().getApplicationInfo().nativeLibraryDir;
+        bridge.setLdLibraryPath(getLibraryPath(config.getContext(), config.getJavaPath(),
+                config.getRenderer().getPath(), config.getLwjglVersion()));
 
         bridge.dlopen(nativeDir + "/libopenal.so");
         if (!config.getRenderer().getPath().isEmpty()) {
             List<String> envList = config.getRenderer().getPojavEnv();
             if (envList != null) {
                 envList.forEach(env -> {
-                    String[] split = env.split("=");
-                    if (split[0].equals("DLOPEN")) {
+                    String[] split = env.split("=", 2);
+                    if (split.length == 2 && split[0].equals("DLOPEN")) {
                         String[] libs = split[1].split(",");
                         for (String lib : libs) {
-                            bridge.dlopen(config.getRenderer().getPath() + "/" + lib);
+                            bridge.dlopen(pluginLibrary(config.getRenderer(), lib.trim()));
                         }
                     }
                 });
             }
-            long handle = bridge.dlopen(config.getRenderer().getGLPath());
+            Renderer renderer = config.getRenderer();
+            if (rendererId(renderer.getPojavRendererId()).equals("mesa_gallium_virgl")) {
+                for (String lib : new String[]{"libepoxy.so", "libvirglrenderer.so", "libvirgl_test_server.so"}) {
+                    File dependency = new File(renderer.getPath(), lib);
+                    if (dependency.isFile()) bridge.dlopen(dependency.getAbsolutePath());
+                }
+            }
+            File gallium = new File(renderer.getPath(), "libgallium_dri.so");
+            if (gallium.isFile()) bridge.dlopen(gallium.getAbsolutePath());
+            long handle = bridge.dlopen(pluginLibrary(renderer, renderer.getGlName()));
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
                 try {
                     Os.setenv("RENDERER_HANDLE", handle + "", true);
                 } catch (ErrnoException ignore) {
                 }
             }
-//            bridge.dlopen(RendererPlugin.getSelected().getPath() + "/" + RendererPlugin.getSelected().getEglName());
         } else {
+            if (isBundledMesa(config.getRenderer())) {
+                if (config.getRenderer().isEqual(Renderer.ID_VIRGL)) {
+                    for (String lib : new String[]{"libepoxy.so", "libvirglrenderer.so", "libvirgl_test_server.so"}) {
+                        if (bridge.dlopen(nativeDir + "/" + lib) == 0) {
+                            throw new IllegalStateException("Cannot load bundled VirGL library: " + lib);
+                        }
+                    }
+                }
+                if (bridge.dlopen(nativeDir + "/libgallium_dri.so") == 0
+                        || bridge.dlopen(rendererEglPath(config)) == 0) {
+                    throw new IllegalStateException("Cannot load bundled Mesa libraries");
+                }
+            }
             bridge.dlopen(nativeDir + "/" + config.getRenderer().getGlName());
         }
     }

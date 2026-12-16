@@ -12,6 +12,7 @@
 
 #include "environ/environ.h"
 #include "utils.h"
+#include "ctxbridges/loader_dlopen.h"
 #include <androidnsbypass/nsbypass.h>
 #include "global_state.h"
 #include "log.h"
@@ -150,12 +151,7 @@ JNIEXPORT jlong JNICALL Java_com_tungsten_fclauncher_bridge_FCLBridge_dlopen(JNI
 
     void* handle;
     dlerror();
-    handle = dlopen(lib_name, RTLD_GLOBAL | RTLD_LAZY);
-
-    // 普通 dlopen 失败时改用逃逸命名空间：可加载私有 API 库，同时保持命名空间隔离
-    if (handle == NULL) {
-        handle = linker_ns_dlopen(lib_name, RTLD_GLOBAL | RTLD_LAZY, app_escapeNs);
-    }
+    handle = loader_dlopen((char *)lib_name, NULL, RTLD_GLOBAL | RTLD_LAZY);
 
     char * error = dlerror();
     if(error != NULL && handle == NULL) {

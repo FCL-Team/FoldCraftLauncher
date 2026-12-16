@@ -6,11 +6,14 @@ import com.mio.plugin.DriverPlugin
 import com.mio.plugin.RendererPlugin
 import com.tungsten.fcl.FCLApp
 import com.tungsten.fcl.R
+import android.os.Build
 
 object RendererManager {
     lateinit var RENDERER_GL4ES: Renderer
     lateinit var RENDERER_VGPU: Renderer
     lateinit var RENDERER_ZINK: Renderer
+    lateinit var RENDERER_VIRGL: Renderer
+    lateinit var RENDERER_FREEDRENO: Renderer
     lateinit var RENDERER_NGGL4ES: Renderer
     lateinit var RENDERER_MOBILEGLUES: Renderer
     private var isInit = false
@@ -82,6 +85,15 @@ object RendererManager {
             displayMaxMCver = "26.2"
         )
 
+        RENDERER_VIRGL = Renderer(
+            "VirGL", "Mesa 26.3.2 VirGL (EGL)", "libglxshim.so", "libEGL_mesa.so",
+            "", null, null, Renderer.ID_VIRGL
+        )
+        RENDERER_FREEDRENO = Renderer(
+            "Freedreno", "Mesa 26.3.2 Freedreno (EGL)", "libglxshim.so", "libEGL_mesa.so",
+            "", null, null, Renderer.ID_FREEDRENO
+        )
+
         // SFPEW 兼容层对内置 MG 硬编码启用，组合后无 MC 版本下界（旧版固定管线由层补齐），
         // 故注册信息不再声明 minMCver（版本门控与列表展示均按无下界处理）
         RENDERER_MOBILEGLUES = Renderer(
@@ -106,7 +118,11 @@ object RendererManager {
         rendererList.add(RENDERER_NGGL4ES)
         rendererList.add(RENDERER_GL4ES)
         rendererList.add(RENDERER_VGPU)
-        rendererList.add(RENDERER_ZINK)
+        if (Build.VERSION.SDK_INT >= 29) {
+            rendererList.add(RENDERER_ZINK)
+            rendererList.add(RENDERER_VIRGL)
+            rendererList.add(RENDERER_FREEDRENO)
+        }
         rendererList.add(RENDERER_MOBILEGLUES)
         rendererList.addAll(RendererPlugin.rendererList)
     }
