@@ -56,6 +56,10 @@ class LocalModListAdapter(
     val drawable = AppCompatResources.getDrawable(context, R.drawable.ic_cube)!!
     private val jobs = HashMap<String, Job>()
     private var recyclerView: RecyclerView? = null
+    private val checkStates = arrayOf(
+        intArrayOf(android.R.attr.state_checked),
+        intArrayOf()
+    )
 
     fun listProperty(): ListProperty<ModInfoObject> {
         return listProperty
@@ -153,6 +157,22 @@ class LocalModListAdapter(
         }
     }
 
+    // 选中行背景与主色相同，未勾选时复用勾选态暗色描边，避免同色不可见
+    private fun applySelectionStyle(binding: ItemLocalModBinding, selected: Boolean) {
+        val theme = ThemeEngine.getInstance().getTheme()
+        binding.parent.backgroundTintList = ColorStateList(
+            arrayOf<IntArray?>(intArrayOf()),
+            intArrayOf(if (selected) theme.getColor() else theme.ltColor)
+        )
+        binding.check.buttonTintList = ColorStateList(
+            checkStates,
+            intArrayOf(
+                theme.opaqueDkColor,
+                if (selected) theme.opaqueDkColor else theme.opaqueColor
+            )
+        )
+    }
+
     private fun getTag(modInfoObject: ModInfoObject): String {
         val stringBuilder = StringBuilder()
         val modLoaderType = getModLoader(modInfoObject.modInfo.modLoaderType)
@@ -204,45 +224,29 @@ class LocalModListAdapter(
         }
         jobs[key]?.cancel()
         jobs.remove(key)
-        binding.parent.backgroundTintList = ColorStateList(
-            arrayOf<IntArray?>(intArrayOf()),
-            intArrayOf(
-                if (selectedItemsProperty.contains(modInfoObject)) ThemeEngine.getInstance()
-                    .getTheme().getColor() else ThemeEngine.getInstance().getTheme()
-                    .ltColor
-            )
-        )
+        applySelectionStyle(binding, selectedItemsProperty.contains(modInfoObject))
         ThemeEngine.getInstance().unregisterEvent(binding.root)
+        var initialThemeEvent = true
         ThemeEngine.getInstance().registerEvent(binding.root) {
-            binding.parent.backgroundTintList = ColorStateList(
-                arrayOf<IntArray?>(intArrayOf()),
-                intArrayOf(
-                    if (selectedItemsProperty.contains(modInfoObject)) ThemeEngine.getInstance()
-                        .getTheme().color else ThemeEngine.getInstance().getTheme()
-                        .ltColor
-                )
-            )
+            if (initialThemeEvent) {
+                initialThemeEvent = false
+                return@registerEvent
+            }
+            // FCLCheckBox 的主题回调也会重设 tint，post 到本轮刷新结束后写回
+            binding.root.post {
+                val position = holder.bindingAdapterPosition
+                val current = if (position in 0 until listProperty.size) listProperty[position] else null
+                if (current === modInfoObject) {
+                    applySelectionStyle(binding, selectedItemsProperty.contains(modInfoObject))
+                }
+            }
         }
         binding.parent.setOnClickListener { _: View? ->
-            if (selectedItemsProperty.contains(modInfoObject)) {
-                fromSelf = true
-                selectedItemsProperty.remove(modInfoObject)
-                fromSelf = false
-                binding.parent.backgroundTintList = ColorStateList(
-                    arrayOf<IntArray?>(
-                        intArrayOf()
-                    ), intArrayOf(ThemeEngine.getInstance().getTheme().ltColor)
-                )
-            } else {
-                fromSelf = true
-                selectedItemsProperty.add(modInfoObject)
-                fromSelf = false
-                binding.parent.backgroundTintList = ColorStateList(
-                    arrayOf<IntArray?>(
-                        intArrayOf()
-                    ), intArrayOf(ThemeEngine.getInstance().getTheme().getColor())
-                )
-            }
+            val selected = !selectedItemsProperty.contains(modInfoObject)
+            fromSelf = true
+            if (selected) selectedItemsProperty.add(modInfoObject) else selectedItemsProperty.remove(modInfoObject)
+            fromSelf = false
+            applySelectionStyle(binding, selected)
         }
         //必须先清除Listener
         binding.check.setOnCheckedChangeListener(null)
