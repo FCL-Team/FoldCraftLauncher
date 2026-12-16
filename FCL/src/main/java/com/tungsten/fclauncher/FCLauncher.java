@@ -462,7 +462,7 @@ public class FCLauncher {
         } else {
             if (isBundledMesa(renderer)) {
                 envMap.put("MESA_GLSL_CACHE_DIR", config.getContext().getCacheDir().getAbsolutePath());
-                if (renderer.isEqual(Renderer.ID_ZINK)) {
+                if (renderer.isEqual(Renderer.ID_ZINK) || renderer.isEqual(Renderer.ID_FREEDRENO)) {
                     envMap.put("MESA_GL_VERSION_OVERRIDE", "4.6");
                     envMap.put("MESA_GLSL_VERSION_OVERRIDE", "460");
                 }
