@@ -1,20 +1,20 @@
 [
   {
     "type": "release",
-    "versionCode": 1352,
-    "versionName": "1.3.5.2",
-    "date": "2026.12.12",
+    "versionCode": 1353,
+    "versionName": "1.3.5.3",
+    "date": "2026.12.17",
     "description": [
       {
         "lang": "en",
-        "text": "(Translated from Chinese by AI)\n1. Added a \"Swap left and right menus\" option in launcher settings: the vertical menu and the content panel trade screen sides, and the menu items, menu corner radii, the two-finger gesture and the entrance animation all mirror accordingly, so the left menu is no longer hidden by the front camera when playing fullscreen\n2. Optimized startup time: the version list of the game directory is now loaded in the background and the main screen version card refreshes when loading finishes, showing dedicated loading and failure hints; plugin scan results are cached by package name and plugin icons are decoded on demand; background images are downsampled to the screen resolution before decoding; controller styles are saved in one batch instead of once per style (#2059 #2062)\n3. Fixed OpenGL ES context creation failing under SDL rendering and GLFW unbinding the SDL-managed context: corrected the EGL version constants, context and config requests now try the original attributes first and only fall back to an ES-compatible retry, desktop GL and VirGL keep their original requests, and GLFW no longer makes a context current while SDL manages the render window (#2086)\n4. Fixed SDL controller enumeration and hot-plug handling: a single failing device no longer aborts the whole enumeration, disconnected controllers are removed by their device id, virtual input devices are ignored, the HID collection suffix is stripped from controller names, and null checks were added throughout (#2087)"
+        "text": "(Translated from Chinese by AI)\n1. Updated the built-in JRE 25 to 25.0.6, fixing the missing JLI Holder method (#2063 #2090)\n2. Fixed the crash page going black or crashing on long logs: logs are scanned in a streaming way into a line index and read on demand, shown line by line in a virtualized list with a draggable scrollbar, and the Fabric error block and hs_err path are extracted during the scan (#2109)\n3. Fixed MioLibPatcher-related crashes: added a MessageBuffer patch that makes msgpack fall back to the Unsafe implementation to fix MTR 4.0.5 crashes (#2094), and moved the oshi 7.x libc stub methods into the target class itself to fix initialization failing with a missing class (#2102 #2103)\n4. Fixed the unchecked checkbox on selected mod list rows being invisible because it shared the row background color; the selected row now uses a dark outline and the colors are correct in dark themes (#2108)"
       },
       {
         "lang": "zh_CN",
-        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.新增「交换左右菜单」开关：竖排菜单与内容面板互换屏幕两侧，菜单项对齐方向、菜单背景圆角、双指手势与入场动画方向同步镜像，避免全屏时左侧菜单被前置摄像头遮挡\n2.优化启动加载耗时：游戏目录的版本列表改为后台加载，主界面版本卡片随加载完成刷新，并补充加载中与加载失败提示；插件扫描结果按包名缓存、插件图标改为按需解码；背景图按屏幕分辨率降采样后再解码；控制器样式改为批量保存，减少启动期写盘 (#2059 #2062)\n3.修复 SDL 渲染下创建 OpenGL ES 上下文失败与 GLFW 解绑 SDL 上下文：修正 EGL 版本常量，上下文与配置请求改为原始属性优先、失败再按 ES 语义重试，桌面 GL 与 VirGL 保持原始请求，SDL 接管渲染时 GLFW 不再切换当前上下文 (#2086)\n4.修复 SDL 手柄枚举与热插拔：单个设备处理失败不再中断整次枚举，断开的手柄按设备 id 精准移除，过滤虚拟输入设备，手柄名去除 HID 后缀，并补齐空指针保护 (#2087)"
+        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.更新内置 JRE 25 至 25.0.6，修复 JLI Holder 方法缺失 (#2063 #2090)\n2.修复崩溃页打开长日志时黑屏闪退：日志改为流式扫描建立行索引并按需读取，用虚拟化列表逐行展示并附可拖动滚动条，Fabric 报错区块与 hs_err 路径在扫描时同步提取 (#2109)\n3.修复 MioLibPatcher 相关崩溃：为 msgpack 增加 MessageBuffer 补丁并回退 Unsafe 实现，修复 MTR 4.0.5 崩溃 (#2094)；将 oshi 7.x 的 libc 桩方法改为注入目标类本身，修复缺失类导致的初始化失败 (#2102 #2103)\n4.修复模组列表选中行的未勾选复选框与行背景同色不可见：选中行改用暗色描边，并修正暗色主题下的取色 (#2108)"
       }
     ],
-    "netdiskUrl": "https://pan.quark.cn/s/39ee1618d9f9",
-    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.2/FCL-release-1.3.5.2-all.apk"
+    "netdiskUrl": "https://pan.quark.cn/s/a8e77f2dec9f",
+    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.3/FCL-release-1.3.5.3-all.apk"
   }
 ]
