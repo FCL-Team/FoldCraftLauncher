@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.3.5.3] - 2026-12-17
+
+### 中文
+
+#### ✨ 新功能
+
+1. **内置 JRE 25 更新至 25.0.6 (#2063 #2090)**：各 ABI 的 `bin-arm.tar.xz`、`bin-arm64.tar.xz`、`bin-x86_64.tar.xz`、`universal.tar.xz` 与 `app_runtime/java/jre25/version` 同步替换（4 → 5），修复 JLI Holder 方法缺失。`SplashActivity` 解包运行环境时按 version 文件比对，已安装的旧运行时会重新解压，无需清除数据。
+
+#### 🐛 修复
+
+1. **崩溃页打开长日志时黑屏闪退 (#2109)**：旧实现 `JVMCrashActivity.init()` 先将整份日志读成单个字符串，再 `split` 出行列表逐行 `append` 进 `ScrollView` 内的单个 `FCLTextView`，大日志会因整串复制与超大 TextView 布局而黑屏或闪退。现新增 `CrashLogSource`，在 IO 线程用 64KB 缓冲流式扫描建立行偏移索引（`LongArray`），超长行按 UTF-8 字符边界每 1024 字节切段，扫描时同步流式提取 Fabric 报错区块（标记可跨段，上限 4KB）与 `hs_err_pid` 路径；按需读行优先使用 `FileChannel.map` 映射（不超过 2GB），否则回退 `FileChannel.read`，并带 256 项 LRU 行缓存。界面由 `ScrollView` 改为 `RecyclerView` + `CrashLogAdapter` 逐行虚拟化展示，新增可拖动滚动条 `CrashLogScrollBar` 按首个可见行比例跳转；加载超过 150ms 才显示进度环，失败时在 `log_status` 显示错误文本，加载完成前禁用上传按钮；`onDestroy` 释放 `CrashLogSource` 的句柄与缓存。
+2. **MTR 4.0.5 初始化崩溃 (#2094)**：内置 MioLibPatcher 新增 `MessageBuffer` 补丁，把 msgpack 的 `isAndroid` 判定改为 `false` 并回退 `Unsafe` 实现，避免缺失 `MessageBufferU` 类的打包模组（如 MTR）在 `java.runtime.name` 含 Android 时初始化失败；同步更新 `MioLibPatcher.jar` 与 `.sha1`。
+3. **oshi 7.x 初始化失败 (#2102 #2103)**：游戏侧类加载器（Fabric Knot）不暴露补丁 jar 内的类，`LinuxLibcFunctions` 的 clinit 注入仍引用补丁 jar 内的 `OshiLibcFunctionsStub`，执行时抛 `NoClassDefFoundError`，导致 oshi 初始化失败并连带 AsyncParticles 崩溃。同步 MioLibPatcher 41e1512：桩方法改为 transform 时注入目标类自身，删除 `OshiLibcFunctionsStub`；同步更新内置 jar 与 sha1。
+4. **模组列表选中行的未勾选复选框与背景同色不可见 (#2108)**：选中行背景取 `theme.getColor()`，与未勾选复选框的勾色相同，无法分辨勾选状态；暗色主题下主题事件回调直接读 `theme.color` 取色也不正确。新增 `applySelectionStyle` 统一设置行背景（选中 `theme.getColor()`、未选中 `theme.ltColor`）与复选框 `buttonTintList`（勾选或选中时用 `theme.opaqueDkColor`，未勾选且未选中用 `theme.opaqueColor`），点击与主题刷新共用；主题回调跳过首次事件并用 `post` 在 `FCLCheckBox` 重设 tint 之后写回，同时校验 `bindingAdapterPosition` 对应的当前数据仍是原条目。
+
+### English
+
+#### ✨ New Features
+
+1. **Built-in JRE 25 updated to 25.0.6 (#2063 #2090)**: The `bin-arm.tar.xz`, `bin-arm64.tar.xz`, `bin-x86_64.tar.xz` and `universal.tar.xz` archives of every ABI were replaced together with `app_runtime/java/jre25/version` (4 -> 5), fixing the missing JLI Holder method. `SplashActivity` compares against the version file when unpacking runtimes, so an already installed old runtime is unpacked again on the next launch without clearing data.
+
+#### 🐛 Bug Fixes
+
+1. **Crash page going black or crashing on long logs (#2109)**: The old `JVMCrashActivity.init()` read the whole log into one string, split it into lines and appended them one by one into a single `FCLTextView` inside a `ScrollView`, so large logs went black or crashed from the full-string copies and the oversized TextView layout. The new `CrashLogSource` scans the file on an IO thread with a 64KB buffer to build a line-offset index (`LongArray`), cuts overlong lines every 1024 bytes on UTF-8 character boundaries, and streams out the Fabric error block (markers may span segments, capped at 4KB) and the `hs_err_pid` path during the scan; lines are read on demand through a `FileChannel.map` mapping (up to 2GB) or `FileChannel.read` otherwise, with a 256-entry LRU line cache. The UI switched from a `ScrollView` to a `RecyclerView` with `CrashLogAdapter` virtualizing the lines, plus a draggable `CrashLogScrollBar` that jumps by the first visible line's fraction; the progress ring only appears after 150ms of loading, failures show in `log_status`, the upload button is disabled until loading finishes, and `onDestroy` releases the `CrashLogSource` handle and cache.
+2. **MTR 4.0.5 failing at initialization (#2094)**: The bundled MioLibPatcher gained a `MessageBuffer` patch that forces msgpack's `isAndroid` check to `false` and falls back to the `Unsafe` implementation, so packaged mods missing the `MessageBufferU` class (such as MTR) no longer fail to initialize when `java.runtime.name` contains Android; `MioLibPatcher.jar` and its `.sha1` were updated together.
+3. **oshi 7.x failing at initialization (#2102 #2103)**: The game-side classloader (Fabric Knot) does not expose classes from the patch jar, yet `LinuxLibcFunctions` clinit injection still referenced `OshiLibcFunctionsStub` from that jar, throwing `NoClassDefFoundError` and failing oshi initialization, which in turn crashed AsyncParticles. MioLibPatcher was synced to 41e1512: stub methods are now injected into the target class itself during transform and `OshiLibcFunctionsStub` is removed; the bundled jar and sha1 were updated together.
+4. **Unchecked checkbox invisible on selected mod list rows (#2108)**: A selected row's background used `theme.getColor()`, the same color as the unchecked checkbox, so the check state could not be told apart, and the theme event callback read `theme.color` directly, which was also wrong in dark themes. The new `applySelectionStyle` sets both the row background (selected `theme.getColor()`, unselected `theme.ltColor`) and the checkbox `buttonTintList` (checked or selected `theme.opaqueDkColor`, unchecked and unselected `theme.opaqueColor`), shared by clicks and theme refreshes; the theme callback skips the first event and posts the update after `FCLCheckBox` resets its tint, verifying that the data at `bindingAdapterPosition` is still the original entry.
+
 ## [1.3.5.2] - 2026-12-12
 
 ### 中文
