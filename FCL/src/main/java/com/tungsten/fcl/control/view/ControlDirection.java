@@ -20,6 +20,7 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.widget.AppCompatButton;
 
 import com.tungsten.fcl.control.GameMenu;
+import com.tungsten.fcl.control.TouchClickDetector;
 import com.tungsten.fcl.control.data.BaseInfoData;
 import com.tungsten.fcl.control.data.ControlDirectionData;
 import com.tungsten.fcl.control.data.ControlDirectionStyle;
@@ -476,6 +477,9 @@ public class ControlDirection extends RelativeLayout implements CustomView {
 
     private float downX;
     private float downY;
+    // 摇杆点击判定的手势起点：downX/downY 会被推杆基准复用，起点单独记录
+    private float gestureDownX;
+    private float gestureDownY;
     private float positionX;
     private float positionY;
     private long downTime;
@@ -634,10 +638,9 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                         break;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        if (startClick &&
-                                System.currentTimeMillis() - downTime <= 100
-                                && Math.abs(event.getX() - downX) <= 10
-                                && Math.abs(event.getY() - downY) <= 10) {
+                        if (startClick && TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
+                                System.currentTimeMillis() - downTime,
+                                event.getX() - downX, event.getY() - downY)) {
                             startClick = false;
                             clickCount++;
                             if (clickCount == 1) {
@@ -673,6 +676,8 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                                         && event.getY() <= (float) ((getSize() / 2) + (rockerSize / 2)))) {
                             downTime = System.currentTimeMillis();
                             startClick = true;
+                            gestureDownX = event.getX();
+                            gestureDownY = event.getY();
                             int deltaX = (int) (event.getX() - (getSize() / 2));
                             int deltaY = (int) (event.getY() - (getSize() / 2));
                             int targetX = (int) (getX() + deltaX);
@@ -689,17 +694,20 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                             downX = event.getX();
                             downY = event.getY();
                             startRecord = true;
-                        } else if (!startClick || Math.abs(event.getX() - downX) > 10 || Math.abs(event.getY() - downY) > 10) {
+                        } else if (!startClick
+                                || Math.abs(event.getX() - gestureDownX)
+                                > TouchClickDetector.toleranceXPx(menu.getMenuSetting(), getContext())
+                                || Math.abs(event.getY() - gestureDownY)
+                                > TouchClickDetector.toleranceYPx(menu.getMenuSetting(), getContext())) {
                             handleRockerEvent((int) event.getX(), (int) event.getY());
                         }
                         break;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         startRecord = false;
-                        if (startClick
-                                && System.currentTimeMillis() - downTime <= 100
-                                && Math.abs(event.getX() - downX) <= 10
-                                && Math.abs(event.getY() - downY) <= 10) {
+                        if (startClick && TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
+                                System.currentTimeMillis() - downTime,
+                                event.getX() - gestureDownX, event.getY() - gestureDownY)) {
                             startClick = false;
                             clickCount++;
                             if (clickCount == 1) {
