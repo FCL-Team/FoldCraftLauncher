@@ -109,7 +109,7 @@ public class InstallerListPage extends FCLPage implements View.OnClickListener, 
                     checkSnapShot.setChecked(true);
                     checkOld.setChecked(true);
                 }
-                applyFilters();
+                applyFilters(false);
                 recyclerView.setVisibility(View.VISIBLE);
                 failedRefresh.setVisibility(View.GONE);
             }
@@ -146,8 +146,17 @@ public class InstallerListPage extends FCLPage implements View.OnClickListener, 
                 .sorted().collect(Collectors.toList());
     }
 
-    private void applyFilters() {
-        adapter.submitList(new ArrayList<>(loadVersions()));
+    private void applyFilters(boolean scrollToTop) {
+        List<ComponentRemoteVersion> filtered = new ArrayList<>(loadVersions());
+        if (scrollToTop) {
+            adapter.submitList(filtered, () -> {
+                if (!filtered.isEmpty()) {
+                    recyclerView.scrollToPosition(0);
+                }
+            });
+        } else {
+            adapter.submitList(filtered);
+        }
     }
 
 
@@ -161,7 +170,7 @@ public class InstallerListPage extends FCLPage implements View.OnClickListener, 
     @Override
     public void onCheckedChanged(CompoundButton compoundButton, boolean b) {
         if (compoundButton == checkRelease || compoundButton == checkSnapShot || compoundButton == checkOld) {
-            applyFilters();
+            applyFilters(true);
         }
     }
 
