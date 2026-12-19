@@ -140,9 +140,10 @@ public class MainUI extends FCLCommonUI implements View.OnClickListener {
     @Override
     public void onResume() {
         super.onResume();
-        // 不依赖 isShowing()：Activity 恢复时页面可能尚未重新布局，错过这次就再没有恢复入口；
-        // skinViewer 未挂载 surface 时 onResume 本身无副作用
-        if (skinViewer != null && !ThemeEngine.getInstance().getTheme().isCloseSkinModel()) {
+        // 不用 isShowing()：Activity 恢复时页面可能尚未完成布局；
+        // 用 isAttachedToWindow 排除已被 ViewPager 回收/缓存的页面
+        if (skinViewer != null && skinViewer.isAttachedToWindow()
+                && !ThemeEngine.getInstance().getTheme().isCloseSkinModel()) {
             skinViewer.setVisibility(View.VISIBLE);
             skinViewer.onResume();
         }
