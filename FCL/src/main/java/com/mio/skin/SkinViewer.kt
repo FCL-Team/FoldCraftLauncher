@@ -11,6 +11,7 @@ import android.util.AttributeSet
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.TextureView
+import android.view.View
 import android.view.ViewConfiguration
 import com.tungsten.fclcore.util.Logging
 import java.util.concurrent.CountDownLatch
@@ -66,23 +67,16 @@ class SkinViewer @JvmOverloads constructor(
     private var downX = 0f
     private var downY = 0f
 
-    // 渲染线程（renderHandler 仅在 renderThread 非 null 时有效）
-    private var renderThread: HandlerThread? = null
-    private var renderHandler: Handler? = null
-    private var choreographer: Choreographer? = null
-    private var frameCallback: Choreographer.FrameCallback? = null
-    private var lastFrameNanos = 0L
-
-    @Volatile
-    private var frameLoopRunning = false
+    // 渲染线程（仅 UI 线程读写）；EGL 与帧循环状态由 RenderWorker 独占
+    private var renderWorker: RenderWorker? = null
 
     @Volatile
     private var resumeRequested = false
 
-    // EGL 资源（仅渲染线程访问）
-    private var eglDisplay = EGL14.EGL_NO_DISPLAY
-    private var eglContext = EGL14.EGL_NO_CONTEXT
-    private var eglSurface = EGL14.EGL_NO_SURFACE
+    // 当前可用的 surface（UI 线程维护），窗口/可见性恢复时据此重建渲染线程
+    private var surfaceTexture: SurfaceTexture? = null
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
 
     init {
         isOpaque = false
@@ -97,14 +91,29 @@ class SkinViewer @JvmOverloads constructor(
         this.density = density
     }
 
+    /**
+     * 请求恢复出帧：surface 未就绪时由 onSurfaceTextureAvailable 重放该请求；
+     * 就绪后确保渲染线程存在，并在 EGL 失效时于渲染线程内重建。
+     */
     fun onResume() {
         resumeRequested = true
-        renderHandler?.post { startFrameLoop() }
+        ensureRendering()
     }
 
     fun onPause() {
         resumeRequested = false
-        renderHandler?.post { stopFrameLoop() }
+        renderWorker?.pause()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (windowVisibility == View.VISIBLE) ensureRendering()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        // 熄屏/切后台期间 surface 可能被销毁且渲染线程已退出，窗口重新可见时兜底重建
+        if (visibility == View.VISIBLE) ensureRendering()
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -206,14 +215,28 @@ class SkinViewer @JvmOverloads constructor(
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        surfaceTexture = surface
+        surfaceWidth = width
+        surfaceHeight = height
         startRenderThread(surface, width, height)
     }
 
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-        renderHandler?.post { renderer?.onSurfaceChanged(width, height) }
+        surfaceTexture = surface
+        surfaceWidth = width
+        surfaceHeight = height
+        val worker = renderWorker
+        if (worker == null) {
+            startRenderThread(surface, width, height)
+        } else {
+            worker.onSurfaceChanged(width, height)
+            // 尺寸变化可能伴随 surface 恢复，给 EGL 重建/帧循环一个入口
+            ensureRendering()
+        }
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        surfaceTexture = null
         stopRenderThread()
         return true
     }
@@ -223,138 +246,228 @@ class SkinViewer @JvmOverloads constructor(
 
     // ---- 渲染线程管理 ----
 
-    private fun startRenderThread(surface: SurfaceTexture, width: Int, height: Int) {
-        val thread = HandlerThread("SkinRenderThread")
-        thread.start()
-        renderThread = thread
-        val handler = Handler(thread.looper)
-        renderHandler = handler
-        handler.post {
-            if (!initEGL(surface)) {
-                Logging.LOG.warning("SkinViewer: EGL init failed")
-                releaseRenderThread()
-                return@post
-            }
-            renderer?.onSurfaceCreated()
-            renderer?.onSurfaceChanged(width, height)
-            setupFrameLoop()
-            if (resumeRequested) {
-                startFrameLoop()
-            }
+    /** surface 就绪时确保渲染线程存在并出帧（可重复调用，surface 未就绪时什么都不做） */
+    private fun ensureRendering() {
+        val surface = surfaceTexture ?: return
+        val worker = renderWorker
+        if (worker == null) {
+            startRenderThread(surface, surfaceWidth, surfaceHeight)
+        } else {
+            worker.ensureFrameLoop()
         }
+    }
+
+    private fun startRenderThread(surface: SurfaceTexture, width: Int, height: Int) {
+        if (renderWorker != null) {
+            return
+        }
+        renderWorker = RenderWorker(surface, width, height).also { it.start() }
     }
 
     private fun stopRenderThread() {
-        val thread = renderThread ?: return
-        renderThread = null
-        val handler = renderHandler
-        renderHandler = null
-        // 等渲染线程释放完 EGL 再让框架回收 SurfaceTexture
-        val latch = CountDownLatch(1)
-        handler?.post {
-            stopFrameLoop()
+        val worker = renderWorker ?: return
+        renderWorker = null
+        worker.dispose()
+    }
+
+    /**
+     * 渲染线程：独占 EGL 资源与 Choreographer 帧循环状态；
+     * 外部方法由 UI 线程投递到渲染线程执行。
+     */
+    private inner class RenderWorker(
+        private val surface: SurfaceTexture,
+        width: Int,
+        height: Int
+    ) {
+        private val thread = HandlerThread("SkinRenderThread")
+        private lateinit var handler: Handler
+
+        private var width = width
+        private var height = height
+
+        private var eglDisplay = EGL14.EGL_NO_DISPLAY
+        private var eglContext = EGL14.EGL_NO_CONTEXT
+        private var eglSurface = EGL14.EGL_NO_SURFACE
+
+        private var choreographer: Choreographer? = null
+        private var frameCallback: Choreographer.FrameCallback? = null
+        private var frameLoopRunning = false
+        private var lastFrameNanos = 0L
+        private var swapFailureCount = 0
+
+        /** EGL 当前不可用，等待下一次恢复入口在渲染线程内重建，不重启线程 */
+        private var eglInvalid = false
+
+        @Volatile
+        private var canceled = false
+
+        fun start() {
+            thread.start()
+            handler = Handler(thread.looper)
+            handler.post {
+                if (canceled) {
+                    thread.quitSafely()
+                    return@post
+                }
+                setupFrameLoop()
+                if (rebuildEgl() && resumeRequested) {
+                    startFrameLoop()
+                }
+            }
+        }
+
+        fun pause() {
+            handler.post { stopFrameLoop() }
+        }
+
+        fun onSurfaceChanged(width: Int, height: Int) {
+            handler.post {
+                if (canceled) return@post
+                this.width = width
+                this.height = height
+                renderer?.onSurfaceChanged(width, height)
+            }
+        }
+
+        fun ensureFrameLoop() {
+            handler.post {
+                if (canceled) return@post
+                if (eglInvalid) {
+                    if (!resumeRequested) return@post
+                    if (!rebuildEgl()) {
+                        stopFrameLoop()
+                        return@post
+                    }
+                }
+                if (resumeRequested) {
+                    startFrameLoop()
+                }
+            }
+        }
+
+        fun dispose() {
+            canceled = true
+            // 等渲染线程释放完 EGL 再让框架回收 SurfaceTexture
+            val latch = CountDownLatch(1)
+            val posted = handler.post {
+                stopFrameLoop()
+                releaseEGL()
+                latch.countDown()
+                // 在渲染线程内先取消 vsync 调度再自行退出，
+                // 避免 UI 线程 quitSafely 与渲染线程 vsync 投递竞争导致 Choreographer 死线程崩溃
+                thread.quitSafely()
+            }
+            if (!posted) {
+                // 线程已退出，EGL 已由线程自行释放
+                return
+            }
+            try {
+                latch.await(1, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+            }
+        }
+
+        private fun rebuildEgl(): Boolean {
             releaseEGL()
-            latch.countDown()
-            // 在渲染线程内先取消 vsync 调度再自行退出，
-            // 避免 UI 线程 quitSafely 与渲染线程 vsync 投递竞争导致 Choreographer 死线程崩溃
-            thread.quitSafely()
+            if (!initEGL(surface)) {
+                Logging.LOG.warning("SkinViewer: EGL init failed")
+                eglInvalid = true
+                return false
+            }
+            renderer?.onSurfaceCreated()
+            renderer?.onSurfaceChanged(width, height)
+            eglInvalid = false
+            lastFrameNanos = 0L
+            return true
         }
-        try {
-            latch.await(1, TimeUnit.SECONDS)
-        } catch (_: InterruptedException) {
-        }
-    }
 
-    /** EGL 初始化失败时由渲染线程自行清理退出 */
-    private fun releaseRenderThread() {
-        stopFrameLoop()
-        releaseEGL()
-        renderThread?.quitSafely()
-        renderThread = null
-        renderHandler = null
-    }
-
-    private fun initEGL(surface: SurfaceTexture): Boolean {
-        eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        if (eglDisplay == EGL14.EGL_NO_DISPLAY) {
-            return false
-        }
-        val version = IntArray(2)
-        if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
-            return false
-        }
-        val configAttribs = intArrayOf(
-            EGL14.EGL_RED_SIZE, 8,
-            EGL14.EGL_GREEN_SIZE, 8,
-            EGL14.EGL_BLUE_SIZE, 8,
-            EGL14.EGL_ALPHA_SIZE, 8,
-            EGL14.EGL_DEPTH_SIZE, 16,
-            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            EGL14.EGL_NONE
-        )
-        val configs = arrayOfNulls<EGLConfig>(1)
-        val counts = IntArray(1)
-        if (!EGL14.eglChooseConfig(
-                eglDisplay,
-                configAttribs,
-                0,
-                configs,
-                0,
-                1,
-                counts,
-                0
-            ) || counts[0] == 0
-        ) {
-            return false
-        }
-        val contextAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-        eglContext =
-            EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
-        if (eglContext == EGL14.EGL_NO_CONTEXT) {
-            return false
-        }
-        eglSurface = EGL14.eglCreateWindowSurface(
-            eglDisplay,
-            configs[0],
-            surface,
-            intArrayOf(EGL14.EGL_NONE),
-            0
-        )
-        if (eglSurface == EGL14.EGL_NO_SURFACE) {
-            return false
-        }
-        return EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
-    }
-
-    private fun releaseEGL() {
-        if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
-            EGL14.eglMakeCurrent(
-                eglDisplay,
-                EGL14.EGL_NO_SURFACE,
-                EGL14.EGL_NO_SURFACE,
-                EGL14.EGL_NO_CONTEXT
+        private fun initEGL(surface: SurfaceTexture): Boolean {
+            eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            if (eglDisplay == EGL14.EGL_NO_DISPLAY) {
+                return false
+            }
+            val version = IntArray(2)
+            if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+                return false
+            }
+            val configAttribs = intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_DEPTH_SIZE, 16,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_NONE
             )
-            if (eglSurface != EGL14.EGL_NO_SURFACE) {
-                EGL14.eglDestroySurface(eglDisplay, eglSurface)
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val counts = IntArray(1)
+            if (!EGL14.eglChooseConfig(
+                    eglDisplay,
+                    configAttribs,
+                    0,
+                    configs,
+                    0,
+                    1,
+                    counts,
+                    0
+                ) || counts[0] == 0
+            ) {
+                return false
             }
-            if (eglContext != EGL14.EGL_NO_CONTEXT) {
-                EGL14.eglDestroyContext(eglDisplay, eglContext)
+            val contextAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+            eglContext =
+                EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
+            if (eglContext == EGL14.EGL_NO_CONTEXT) {
+                return false
             }
+            eglSurface = EGL14.eglCreateWindowSurface(
+                eglDisplay,
+                configs[0],
+                surface,
+                intArrayOf(EGL14.EGL_NONE),
+                0
+            )
+            if (eglSurface == EGL14.EGL_NO_SURFACE) {
+                return false
+            }
+            return EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
         }
-        eglSurface = EGL14.EGL_NO_SURFACE
-        eglContext = EGL14.EGL_NO_CONTEXT
-        EGL14.eglReleaseThread()
-        eglDisplay = EGL14.EGL_NO_DISPLAY
-    }
 
-    // ---- 帧循环（渲染线程） ----
+        private fun releaseEGL() {
+            if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                EGL14.eglMakeCurrent(
+                    eglDisplay,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_CONTEXT
+                )
+                if (eglSurface != EGL14.EGL_NO_SURFACE) {
+                    EGL14.eglDestroySurface(eglDisplay, eglSurface)
+                }
+                if (eglContext != EGL14.EGL_NO_CONTEXT) {
+                    EGL14.eglDestroyContext(eglDisplay, eglContext)
+                }
+            }
+            eglSurface = EGL14.EGL_NO_SURFACE
+            eglContext = EGL14.EGL_NO_CONTEXT
+            EGL14.eglReleaseThread()
+            eglDisplay = EGL14.EGL_NO_DISPLAY
+        }
 
-    private fun setupFrameLoop() {
-        val choreographer = Choreographer.getInstance()
-        this.choreographer = choreographer
-        val callback = object : Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                if (frameLoopRunning) {
+        // ---- 帧循环（渲染线程） ----
+
+        private fun setupFrameLoop() {
+            val choreographer = Choreographer.getInstance()
+            this.choreographer = choreographer
+            val callback = object : Choreographer.FrameCallback {
+                override fun doFrame(frameTimeNanos: Long) {
+                    if (canceled) {
+                        stopFrameLoop()
+                        return
+                    }
+                    if (!frameLoopRunning) {
+                        return
+                    }
                     // 帧率上限 60：距上一渲染帧不足帧间隔时跳过本次 vsync（高刷新率屏幕下生效）
                     if (lastFrameNanos == 0L || frameTimeNanos - lastFrameNanos >= FRAME_INTERVAL_NANOS) {
                         val delta = if (lastFrameNanos == 0L) {
@@ -365,10 +478,13 @@ class SkinViewer @JvmOverloads constructor(
                         lastFrameNanos = frameTimeNanos
                         try {
                             renderer?.onDrawFrame(delta)
-                            if (!EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
-                                // surface 已失效，停止出帧
-                                stopFrameLoop()
-                                return
+                            if (EGL14.eglSwapBuffers(eglDisplay, eglSurface)) {
+                                swapFailureCount = 0
+                            } else {
+                                onSwapFailed()
+                                if (!frameLoopRunning) {
+                                    return
+                                }
                             }
                         } catch (e: Throwable) {
                             Logging.LOG.warning("SkinViewer: render frame failed: $e")
@@ -379,23 +495,43 @@ class SkinViewer @JvmOverloads constructor(
                     }
                 }
             }
+            frameCallback = callback
         }
-        frameCallback = callback
-    }
 
-    private fun startFrameLoop() {
-        val callback = frameCallback ?: return
-        if (frameLoopRunning) {
-            return
+        private fun onSwapFailed() {
+            Logging.LOG.warning("SkinViewer: eglSwapBuffers failed, rebuild EGL")
+            eglInvalid = true
+            if (canceled || !resumeRequested) {
+                stopFrameLoop()
+                return
+            }
+            swapFailureCount++
+            if (swapFailureCount > MAX_SWAP_REBUILDS) {
+                // 重建后仍持续失败：停止出帧，等待下一次恢复入口
+                stopFrameLoop()
+                return
+            }
+            // 立即在当前线程重建 EGL，避免等下一次生命周期回调
+            if (!rebuildEgl()) {
+                stopFrameLoop()
+            }
         }
-        frameLoopRunning = true
-        lastFrameNanos = 0L
-        choreographer?.postFrameCallback(callback)
-    }
 
-    private fun stopFrameLoop() {
-        frameLoopRunning = false
-        frameCallback?.let { choreographer?.removeFrameCallback(it) }
+        private fun startFrameLoop() {
+            val callback = frameCallback ?: return
+            if (frameLoopRunning) {
+                return
+            }
+            frameLoopRunning = true
+            lastFrameNanos = 0L
+            swapFailureCount = 0
+            choreographer?.postFrameCallback(callback)
+        }
+
+        private fun stopFrameLoop() {
+            frameLoopRunning = false
+            frameCallback?.let { choreographer?.removeFrameCallback(it) }
+        }
     }
 
     companion object {
@@ -404,5 +540,8 @@ class SkinViewer @JvmOverloads constructor(
 
         /** 帧率上限 60fps 的帧间隔（略低于 16.67ms，容忍 vsync 时间戳抖动） */
         private const val FRAME_INTERVAL_NANOS = 16_000_000L
+
+        /** 一次帧循环中最多允许的 swap 失败重建次数 */
+        private const val MAX_SWAP_REBUILDS = 1
     }
 }
