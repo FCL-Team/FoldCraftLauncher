@@ -153,7 +153,11 @@ public class VersionInstallPage extends FCLPage implements View.OnClickListener,
     }
 
     private void applyFilters() {
-        adapter.submitList(new ArrayList<>(loadVersions()));
+        // 贴顶时顶部新增的条目会落在视野上方，提交完成后再回到顶部；列表已下滑则保留当前位置
+        boolean atTop = !recyclerView.canScrollVertically(-1);
+        adapter.submitList(new ArrayList<>(loadVersions()), () -> {
+            if (atTop) recyclerView.scrollToPosition(0);
+        });
     }
 
 
