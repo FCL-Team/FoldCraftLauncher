@@ -183,13 +183,14 @@ public class RemoteModInfoPage extends FCLPage implements View.OnClickListener {
 
         Task.supplyAsync(() -> addon.getData().loadVersions(repository).collect(Collectors.toList()))
                 .whenComplete(Schedulers.androidUIThread(), (result, exception) -> {
-                    if (exception == null) {
-                        this.allVersions = result;
-                        reloadVersions();
-                        checkInstalled();
-                    } else {
+                    if (exception != null) {
+                        // 失败时只显示重试入口：setLoading(false) 会重新显示内容区，把重试图标盖在底下
                         setFailed();
+                        return;
                     }
+                    this.allVersions = result;
+                    reloadVersions();
+                    checkInstalled();
                     setLoading(false);
                 }).start();
     }
@@ -210,16 +211,15 @@ public class RemoteModInfoPage extends FCLPage implements View.OnClickListener {
         setScreenshotLoading(true);
 
         Task.supplyAsync(() -> addon.getData().loadScreenshots(repository)).whenComplete(Schedulers.androidUIThread(), ((result, exception) -> {
-            if (exception == null) {
-                if (result.isEmpty()) {
-                    screenshotNoResult.setVisibility(View.VISIBLE);
-                } else {
-                    RemoteModScreenshotAdapter adapter = new RemoteModScreenshotAdapter(getContext(), result);
-                    screenshotView.setLayoutManager(new LinearLayoutManager(getContext()));
-                    screenshotView.setAdapter(adapter);
-                }
-            } else {
+            if (exception != null) {
                 setScreenshotFailed();
+                return;
+            }
+            screenshotNoResult.setVisibility(result.isEmpty() ? View.VISIBLE : View.GONE);
+            if (!result.isEmpty()) {
+                RemoteModScreenshotAdapter adapter = new RemoteModScreenshotAdapter(getContext(), result);
+                screenshotView.setLayoutManager(new LinearLayoutManager(getContext()));
+                screenshotView.setAdapter(adapter);
             }
             setScreenshotLoading(false);
         })).start();
@@ -297,9 +297,7 @@ public class RemoteModInfoPage extends FCLPage implements View.OnClickListener {
         Schedulers.androidUIThread().execute(() -> {
             progressBar.setVisibility(loading ? View.VISIBLE : View.GONE);
             layout.setVisibility(loading ? View.GONE : View.VISIBLE);
-            if (loading) {
-                retry.setVisibility(View.GONE);
-            }
+            retry.setVisibility(View.GONE);
         });
     }
 
@@ -314,9 +312,7 @@ public class RemoteModInfoPage extends FCLPage implements View.OnClickListener {
     private void setScreenshotLoading(boolean loading) {
         Schedulers.androidUIThread().execute(() -> {
             screenshotLoading.setVisibility(loading ? View.VISIBLE : View.GONE);
-            if (loading) {
-                screenshotRetry.setVisibility(View.GONE);
-            }
+            screenshotRetry.setVisibility(View.GONE);
         });
     }
 
