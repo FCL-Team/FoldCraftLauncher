@@ -1,4 +1,5 @@
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <android/log.h>
 #include <android/native_window.h>
 #include <android/native_window_jni.h>
@@ -12,6 +13,7 @@
 #include "gl_bridge.h"
 #include "egl_loader.h"
 #include "log.h"
+#include "renderer_config.h"
 
 //
 // Created by maks on 17.09.2022.
@@ -20,6 +22,7 @@
 static const char *g_LogTag = "GLBridge";
 static __thread gl_render_window_t *currentBundle;
 static EGLDisplay g_EglDisplay;
+static gl_render_window_t *contexts;
 
 // SFPEW 启用时上下文切换与呈现走包装层（记录线程本地上下文、swap 前清空立即模式批次），否则回落系统 EGL
 static EGLBoolean bridge_eglMakeCurrent(EGLDisplay dpy, EGLSurface draw, EGLSurface read, EGLContext ctx) {
@@ -76,12 +79,14 @@ static void gl4esi_get_display_dimensions(int *width, int *height) {
 }
 
 gl_render_window_t *gl_init_context(gl_render_window_t *share) {
+    bool desktop_gl = pojav_environ->desktop_gl;
     gl_render_window_t *bundle = malloc(sizeof(gl_render_window_t));
+    if (!bundle) return NULL;
     memset(bundle, 0, sizeof(gl_render_window_t));
     EGLint egl_attributes[] = {EGL_BLUE_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_RED_SIZE, 8, EGL_ALPHA_SIZE,
                                8, EGL_DEPTH_SIZE, 24, EGL_SURFACE_TYPE,
                                EGL_WINDOW_BIT | EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE,
-                               EGL_OPENGL_ES2_BIT, EGL_NONE};
+                               desktop_gl ? EGL_OPENGL_BIT : EGL_OPENGL_ES2_BIT, EGL_NONE};
     EGLint num_configs = 0;
 
     if (eglChooseConfig_p(g_EglDisplay, egl_attributes, NULL, 0, &num_configs) != EGL_TRUE) {
@@ -103,14 +108,18 @@ gl_render_window_t *gl_init_context(gl_render_window_t *share) {
 
     {
         EGLBoolean bindResult;
-        if (strncmp(getenv("POJAV_RENDERER"), "opengles3_desktopgl", 19) == 0) {
+        if (desktop_gl) {
             printf("EGLBridge: Binding to desktop OpenGL\n");
             bindResult = eglBindAPI_p(EGL_OPENGL_API);
         } else {
             printf("EGLBridge: Binding to OpenGL ES\n");
             bindResult = eglBindAPI_p(EGL_OPENGL_ES_API);
         }
-        if (!bindResult) printf("EGLBridge: bind failed: %p\n", eglGetError_p());
+        if (!bindResult) {
+            printf("EGLBridge: bind failed: %04x\n", eglGetError_p());
+            free(bundle);
+            return NULL;
+        }
     }
 
     // LIBGL_ES 未设置时回落 GLES 2，避免 strtol 解引用空指针
@@ -118,9 +127,14 @@ gl_render_window_t *gl_init_context(gl_render_window_t *share) {
     int libgl_es = libgl_es_str != NULL ? (int) strtol(libgl_es_str, NULL, 0) : 2;
     if (libgl_es < 0 || libgl_es > INT16_MAX) libgl_es = 2;
     const EGLint egl_context_attributes[] = {EGL_CONTEXT_CLIENT_VERSION, libgl_es, EGL_NONE};
+    const EGLint mesa_context_attributes[] = {
+            EGL_CONTEXT_MAJOR_VERSION_KHR, 3, EGL_CONTEXT_MINOR_VERSION_KHR, 2,
+            EGL_CONTEXT_OPENGL_PROFILE_MASK_KHR, EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT_KHR,
+            EGL_NONE
+    };
     bundle->context = bridge_eglCreateContext(g_EglDisplay, bundle->config,
                                               share == NULL ? EGL_NO_CONTEXT : share->context,
-                                              egl_context_attributes);
+                                              desktop_gl ? mesa_context_attributes : egl_context_attributes);
 
     if (bundle->context == EGL_NO_CONTEXT) {
         __android_log_print(ANDROID_LOG_ERROR, g_LogTag,
@@ -129,6 +143,8 @@ gl_render_window_t *gl_init_context(gl_render_window_t *share) {
         free(bundle);
         return NULL;
     }
+    bundle->next = contexts;
+    contexts = bundle;
     return bundle;
 }
 
@@ -214,6 +230,7 @@ void gl_make_current(gl_render_window_t *bundle) {
 }
 
 void gl_swap_buffers() {
+    if (!currentBundle) return;
     if (currentBundle->state == STATE_RENDERER_NEW_WINDOW) {
         bridge_eglMakeCurrent(g_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE,
                               EGL_NO_CONTEXT); //detach everything to destroy the old EGLSurface
@@ -249,6 +266,25 @@ void gl_swap_interval(int swapInterval) {
     if (pojav_environ->force_vsync) swapInterval = 1;
 
     eglSwapInterval_p(g_EglDisplay, swapInterval);
+}
+
+void gl_terminate(void) {
+    if (g_EglDisplay == EGL_NO_DISPLAY) return;
+    bridge_eglMakeCurrent(g_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    while (contexts) {
+        gl_render_window_t *bundle = contexts;
+        contexts = bundle->next;
+        if (bundle->surface) eglDestroySurface_p(g_EglDisplay, bundle->surface);
+        if (sfpew_eglDestroyContext_p) sfpew_eglDestroyContext_p(g_EglDisplay, bundle->context);
+        else eglDestroyContext_p(g_EglDisplay, bundle->context);
+        if (bundle->nativeSurface) ANativeWindow_release(bundle->nativeSurface);
+        free(bundle);
+    }
+    currentBundle = NULL;
+    pojav_environ->mainWindowBundle = NULL;
+    eglTerminate_p(g_EglDisplay);
+    eglReleaseThread_p();
+    g_EglDisplay = EGL_NO_DISPLAY;
 }
 
 JNIEXPORT void JNICALL

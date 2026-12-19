@@ -6,11 +6,14 @@ import com.mio.plugin.DriverPlugin
 import com.mio.plugin.RendererPlugin
 import com.tungsten.fcl.FCLApp
 import com.tungsten.fcl.R
+import android.os.Build
 
 object RendererManager {
     lateinit var RENDERER_GL4ES: Renderer
     lateinit var RENDERER_VGPU: Renderer
     lateinit var RENDERER_ZINK: Renderer
+    lateinit var RENDERER_VIRGL: Renderer
+    lateinit var RENDERER_FREEDRENO: Renderer
     lateinit var RENDERER_NGGL4ES: Renderer
     lateinit var RENDERER_MOBILEGLUES: Renderer
     private var isInit = false
@@ -65,6 +68,7 @@ object RendererManager {
             Renderer.ID_ZINK,
             "",
             "26.3-snapshot-3",
+            pojavRendererId = "mesa_gallium_zink",
             displayMaxMCver = "26.2"
         )
 
@@ -80,6 +84,23 @@ object RendererManager {
             "",
             "26.3-snapshot-3",
             displayMaxMCver = "26.2"
+        )
+
+        RENDERER_VIRGL = Renderer(
+            "VirGL", "Mesa 26.3.2 VirGL (EGL)", "libglxshim.so", "libEGL_mesa.so",
+            "", null, null, Renderer.ID_VIRGL,
+            minMCver = RENDERER_ZINK.minMCver,
+            maxMCver = RENDERER_ZINK.maxMCver,
+            pojavRendererId = "mesa_gallium_virgl",
+            displayMaxMCver = RENDERER_ZINK.displayMaxMCver
+        )
+        RENDERER_FREEDRENO = Renderer(
+            "Freedreno", "Mesa 26.3.2 Freedreno (EGL)", "libglxshim.so", "libEGL_mesa.so",
+            "", null, null, Renderer.ID_FREEDRENO,
+            minMCver = RENDERER_ZINK.minMCver,
+            maxMCver = RENDERER_ZINK.maxMCver,
+            pojavRendererId = "mesa_gallium_freedreno",
+            displayMaxMCver = RENDERER_ZINK.displayMaxMCver
         )
 
         // SFPEW 兼容层对内置 MG 硬编码启用，组合后无 MC 版本下界（旧版固定管线由层补齐），
@@ -106,7 +127,11 @@ object RendererManager {
         rendererList.add(RENDERER_NGGL4ES)
         rendererList.add(RENDERER_GL4ES)
         rendererList.add(RENDERER_VGPU)
-        rendererList.add(RENDERER_ZINK)
+        if (Build.VERSION.SDK_INT >= 29) {
+            rendererList.add(RENDERER_ZINK)
+            rendererList.add(RENDERER_VIRGL)
+            rendererList.add(RENDERER_FREEDRENO)
+        }
         rendererList.add(RENDERER_MOBILEGLUES)
         rendererList.addAll(RendererPlugin.rendererList)
     }

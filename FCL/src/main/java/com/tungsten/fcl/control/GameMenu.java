@@ -1665,6 +1665,8 @@ public class GameMenu implements MenuCallback, FCLBridgeCallback {
                 width = FCLBridge.FORCE_RESOLUTION_WIDTH;
                 height = FCLBridge.FORCE_RESOLUTION_HEIGHT;
             }
+            width = FCLBridge.alignRenderDimension(width);
+            height = FCLBridge.alignRenderDimension(height);
             fclBridge.getSurfaceTexture().setDefaultBufferSize(width, height);
             fclBridge.pushEventWindow(width, height);
             // SDL 窗口尺寸不消费 GLFW 窗口事件，调整缩放等不改视图尺寸的变化须显式同步 SDL 分辨率；

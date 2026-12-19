@@ -11,7 +11,7 @@ data class Renderer(
     val id: String,
     val minMCver: String = "",
     val maxMCver: String = "",
-    /** v2 插件渲染器的 POJAV_RENDERER 值；内置与 v1 插件渲染器为空串（不设置该环境变量） */
+    /** POJAV_RENDERER 值；v1 插件从 pojavEnv 提供。 */
     val pojavRendererId: String = "",
     /** 来源显示名（插件应用名）；内置渲染器为空串 */
     val source: String = "",
