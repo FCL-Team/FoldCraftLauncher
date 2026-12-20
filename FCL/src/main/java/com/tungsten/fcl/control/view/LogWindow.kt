@@ -1,0 +1,213 @@
+package com.tungsten.fcl.control.view
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.AttributeSet
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
+import com.tungsten.fcl.R
+import com.tungsten.fcl.databinding.ItemLogLineBinding
+
+/**
+ * 以行为单位显示最近的日志，日志线程只写缓冲，UI 线程按固定间隔批量刷新列表。
+ */
+class LogWindow @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : RecyclerView(context, attrs, defStyleAttr) {
+
+    private val autoTint: Boolean = context.obtainStyledAttributes(attrs, R.styleable.LogWindow).let { typedArray ->
+        try {
+            typedArray.getBoolean(R.styleable.LogWindow_auto_log_tint, false)
+        } finally {
+            typedArray.recycle()
+        }
+    }
+
+    private val logAdapter = LogLineAdapter(autoTint)
+    private val refreshHandler = Handler(Looper.getMainLooper())
+    private val refreshRunnable = Runnable { flush() }
+    private val lock = Any()
+
+    /** 完整的日志行，数量不超过 [MAX_LINES] */
+    private val lines = ArrayDeque<LogLine>()
+
+    /** 尚未收到换行符的当前行 */
+    private val partialLine = StringBuilder()
+    private var partialLineId = 0L
+    private var nextLineId = 0L
+    private var refreshScheduled = false
+    private var ready = false
+
+    @Volatile
+    private var active = false
+
+    init {
+        layoutManager = LinearLayoutManager(context)
+        itemAnimator = null
+        setHasFixedSize(true)
+        adapter = logAdapter
+        active = visibility == View.VISIBLE
+        ready = true
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (ready) {
+            setActive(getVisibility() == View.VISIBLE)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (ready) {
+            setActive(getVisibility() == View.VISIBLE)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (ready) {
+            setActive(false)
+        }
+        super.onDetachedFromWindow()
+    }
+
+    fun appendLog(log: String?) {
+        if (log.isNullOrEmpty() || !active) {
+            return
+        }
+        synchronized(lock) {
+            if (!active) {
+                return
+            }
+            appendTextLocked(log)
+            if (!refreshScheduled) {
+                refreshScheduled = true
+                refreshHandler.postDelayed(refreshRunnable, REFRESH_INTERVAL_MS)
+            }
+        }
+    }
+
+    fun cleanLog() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            refreshHandler.post { cleanLog() }
+            return
+        }
+        refreshHandler.removeCallbacks(refreshRunnable)
+        synchronized(lock) {
+            clearBufferLocked()
+        }
+        logAdapter.submitList(emptyList())
+    }
+
+    private fun setActive(visible: Boolean) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            refreshHandler.post { setActive(visible) }
+            return
+        }
+        if (active == visible) {
+            return
+        }
+        active = visible
+        if (!visible) {
+            cleanLog()
+        }
+    }
+
+    private fun appendTextLocked(text: String) {
+        for (ch in text) {
+            if (ch == '\n') {
+                finishLineLocked()
+            } else if (ch != '\r' && partialLine.length < MAX_LINE_CHARS) {
+                partialLine.append(ch)
+            }
+        }
+    }
+
+    private fun finishLineLocked() {
+        lines.addLast(LogLine(partialLineId, partialLine.toString()))
+        partialLine.setLength(0)
+        partialLineId = ++nextLineId
+        while (lines.size > MAX_LINES) {
+            lines.removeFirst()
+        }
+    }
+
+    private fun clearBufferLocked() {
+        refreshScheduled = false
+        lines.clear()
+        partialLine.setLength(0)
+        partialLineId = ++nextLineId
+    }
+
+    private fun flush() {
+        val snapshot = synchronized(lock) {
+            if (!active) {
+                clearBufferLocked()
+                return@synchronized null
+            }
+            refreshScheduled = false
+            buildSnapshotLocked()
+        } ?: return
+
+        val follow = !canScrollVertically(1)
+        logAdapter.submitList(snapshot) {
+            if (follow && snapshot.isNotEmpty()) {
+                scrollToPosition(snapshot.size - 1)
+            }
+        }
+    }
+
+    private fun buildSnapshotLocked(): List<LogLine> {
+        val snapshot = ArrayList<LogLine>(lines.size + 1)
+        snapshot.addAll(lines)
+        if (partialLine.isNotEmpty()) {
+            snapshot.add(LogLine(partialLineId, partialLine.toString()))
+        }
+        while (snapshot.size > MAX_LINES) {
+            snapshot.removeAt(0)
+        }
+        return snapshot
+    }
+
+    private companion object {
+        const val REFRESH_INTERVAL_MS = 100L
+        const val MAX_LINES = 100
+        const val MAX_LINE_CHARS = 2048
+    }
+}
+
+private class LogLineAdapter(private val autoTint: Boolean) :
+    ListAdapter<LogLine, LogLineAdapter.ViewHolder>(DIFF) {
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
+        val binding = ItemLogLineBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        binding.root.setAutoTint(autoTint)
+        return ViewHolder(binding)
+    }
+
+    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        holder.binding.root.text = getItem(position).text
+    }
+
+    class ViewHolder(val binding: ItemLogLineBinding) : RecyclerView.ViewHolder(binding.root)
+
+    private companion object {
+        val DIFF = object : DiffUtil.ItemCallback<LogLine>() {
+            override fun areItemsTheSame(oldItem: LogLine, newItem: LogLine): Boolean =
+                oldItem.id == newItem.id
+
+            override fun areContentsTheSame(oldItem: LogLine, newItem: LogLine): Boolean =
+                oldItem == newItem
+        }
+    }
+}
+
+private data class LogLine(val id: Long, val text: String)

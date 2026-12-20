@@ -74,7 +74,7 @@ public class JarExecutorMenu implements MenuCallback, FCLBridgeCallback, View.On
         cursorView = findViewById(R.id.cursor);
         touchCharInput = findViewById(R.id.input_scanner);
         touchPad.setOnTouchListener(this);
-        logWindow.setVisibility(true);
+        logWindow.setVisibility(View.VISIBLE);
         touchCharInput.setCharacterSender(null, new AwtCharSender(awtInput));
 
         forceExit = findViewById(R.id.force_exit);
@@ -203,7 +203,7 @@ public class JarExecutorMenu implements MenuCallback, FCLBridgeCallback, View.On
             builder.create().show();
         }
         if (view == showLog) {
-            logWindow.setVisibility(!(logWindow.getVisibility() == View.VISIBLE));
+            logWindow.setVisibility(logWindow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
         }
         if (view == mouseMode) {
             clickMode = !clickMode;
