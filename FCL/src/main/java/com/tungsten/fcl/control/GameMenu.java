@@ -800,7 +800,8 @@ public class GameMenu implements MenuCallback, FCLBridgeCallback {
         rightMenuTitle.setVisibility(isEditMode() ? View.VISIBLE : View.GONE);
         menuTabs.setVisibility(isEditMode() ? View.GONE : View.VISIBLE);
 
-        logWindow.setVisibility(menuSetting.isShowLog() || (!isSimulated() && menuSetting.isAutoShowLog()));
+        logWindow.setVisibility(menuSetting.isShowLog() || (!isSimulated() && menuSetting.isAutoShowLog())
+                ? View.VISIBLE : View.GONE);
     }
 
     /** 撤销/恢复可用性：空栈半透明置灰禁点（EditHistory 每次记录/回放/清空后回调） */
@@ -1040,7 +1041,7 @@ public class GameMenu implements MenuCallback, FCLBridgeCallback {
         baseLayout.setBackground(null);
         baseLayout.removeView(launchProgress);
         if (!menuSetting.isShowLog() && menuSetting.isAutoShowLog()) {
-            logWindow.setVisibility(false);
+            logWindow.setVisibility(View.GONE);
         }
     }
 
@@ -1389,13 +1390,14 @@ public class GameMenu implements MenuCallback, FCLBridgeCallback {
                 break;
             case SHOW_LOG:
                 menuSetting.setShowLog(checked);
-                logWindow.setVisibility(menuSetting.isShowLog());
+                logWindow.setVisibility(menuSetting.isShowLog() ? View.VISIBLE : View.GONE);
                 break;
             case AUTO_SHOW_LOG:
                 menuSetting.setAutoShowLog(checked);
                 // 仅首帧渲染前即时生效（此时日志窗由启动流程接管显隐）；首帧后不再打断现状
                 if (!graphicOutput) {
-                    logWindow.setVisibility(menuSetting.isShowLog() || (!isSimulated() && checked));
+                    logWindow.setVisibility(menuSetting.isShowLog() || (!isSimulated() && checked)
+                            ? View.VISIBLE : View.GONE);
                 }
                 break;
             case SDL_AUTO_SHOW_IME:
