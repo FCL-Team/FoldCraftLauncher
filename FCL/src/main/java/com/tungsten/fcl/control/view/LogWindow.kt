@@ -45,6 +45,8 @@ class LogWindow @JvmOverloads constructor(
     private var nextLineId = 0L
     private var refreshScheduled = false
     private var ready = false
+    /** 本次刷新已请求贴底，待下一次布局结束后检查是否仍有内容在视口外 */
+    private var checkTailAfterLayout = false
 
     @Volatile
     private var active = false
@@ -54,29 +56,48 @@ class LogWindow @JvmOverloads constructor(
         itemAnimator = null
         setHasFixedSize(true)
         adapter = logAdapter
-        active = visibility == View.VISIBLE
+        active = isShown
         ready = true
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         if (ready) {
-            setActive(getVisibility() == View.VISIBLE)
+            setActive(isShown)
         }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         if (ready) {
-            setActive(getVisibility() == View.VISIBLE)
+            setActive(isShown)
         }
     }
 
     override fun onDetachedFromWindow() {
         if (ready) {
+            checkTailAfterLayout = false
             setActive(false)
         }
         super.onDetachedFromWindow()
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (checkTailAfterLayout) {
+            checkTailAfterLayout = false
+            if (canScrollVertically(1)) {
+                scrollToTail()
+            }
+        }
+    }
+
+    override fun onScrolled(dx: Int, dy: Int) {
+        super.onScrolled(dx, dy)
+        // 用户主动滚动后取消本次跟随
+        if (dy != 0) {
+            checkTailAfterLayout = false
+        }
     }
 
     fun appendLog(log: String?) {
@@ -101,6 +122,7 @@ class LogWindow @JvmOverloads constructor(
             return
         }
         refreshHandler.removeCallbacks(refreshRunnable)
+        checkTailAfterLayout = false
         synchronized(lock) {
             clearBufferLocked()
         }
@@ -159,9 +181,28 @@ class LogWindow @JvmOverloads constructor(
 
         val follow = !canScrollVertically(1)
         logAdapter.submitList(snapshot) {
-            if (follow && snapshot.isNotEmpty()) {
+            if (follow && snapshot.isNotEmpty() && !canScrollVertically(1)) {
+                checkTailAfterLayout = true
                 scrollToPosition(snapshot.size - 1)
             }
+        }
+    }
+
+    private fun scrollToTail() {
+        val position = logAdapter.itemCount - 1
+        if (position < 0) {
+            return
+        }
+        val lastChild = findViewHolderForAdapterPosition(position)?.itemView
+        val viewportHeight = height - paddingTop - paddingBottom
+        if (lastChild != null && lastChild.height > viewportHeight) {
+            // 高于视口的行会被 scrollToPosition 顶部对齐，改为底部对齐以显示尾行
+            (layoutManager as LinearLayoutManager).scrollToPositionWithOffset(
+                position,
+                viewportHeight - lastChild.height
+            )
+        } else {
+            scrollToPosition(position)
         }
     }
 
