@@ -143,6 +143,15 @@ public abstract class HttpRequest {
         return con;
     }
 
+    /// 创建请求文本响应的连接，未显式指定编码时请求 gzip。
+    final HttpURLConnection createTextConnection() throws IOException {
+        HttpURLConnection con = createConnection();
+        if (con.getRequestProperty("Accept-Encoding") == null) {
+            con.setRequestProperty("Accept-Encoding", "gzip");
+        }
+        return con;
+    }
+
     public static class HttpGetRequest extends HttpRequest {
         public HttpGetRequest(String url) {
             super(url, "GET");
@@ -150,8 +159,7 @@ public abstract class HttpRequest {
 
         public String getString() throws IOException {
             return getStringWithRetry(() -> {
-                HttpURLConnection con = createConnection();
-                con = resolveConnection(con);
+                HttpURLConnection con = resolveConnection(createTextConnection());
                 return IOUtils.readFullyAsString("gzip".equals(con.getContentEncoding()) ? IOUtils.wrapFromGZip(con.getInputStream()) : con.getInputStream());
             }, retryTimes);
         }
@@ -191,7 +199,7 @@ public abstract class HttpRequest {
 
         public String getString() throws IOException {
             return getStringWithRetry(() -> {
-                HttpURLConnection con = createConnection();
+                HttpURLConnection con = createTextConnection();
                 con.setDoOutput(true);
 
                 try (OutputStream os = con.getOutputStream()) {

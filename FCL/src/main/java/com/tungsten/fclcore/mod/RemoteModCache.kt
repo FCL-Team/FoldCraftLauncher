@@ -82,6 +82,31 @@ object RemoteModCache {
         return result
     }
 
+    /** 只读取缓存，未命中或已过期返回 null；value 为 null 表示负缓存命中 */
+    @JvmStatic
+    fun <T> getCached(key: String, type: Type): CachedValue<T>? {
+        val hit = try {
+            lookup(key, type)
+        } catch (e: Exception) {
+            LOG.log(Level.WARNING, "Failed to read mod cache entry: $key", e)
+            null
+        } ?: return null
+        @Suppress("UNCHECKED_CAST")
+        return CachedValue(hit.value as T?)
+    }
+
+    /** 写入缓存，result 为 null 时写负缓存 */
+    @JvmStatic
+    fun putCached(key: String, ttlMillis: Long, result: Any?, type: Type) {
+        try {
+            store(key, ttlMillis, result, type)
+        } catch (e: Exception) {
+            LOG.log(Level.WARNING, "Failed to write mod cache entry: $key", e)
+        }
+    }
+
+    class CachedValue<T>(val value: T?)
+
     /** 清空全部缓存条目（设置页"清除模组缓存"入口调用，须在后台线程） */
     @JvmStatic
     fun clear() {

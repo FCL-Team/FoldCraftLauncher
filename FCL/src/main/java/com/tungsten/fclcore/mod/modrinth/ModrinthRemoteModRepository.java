@@ -48,6 +48,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -195,11 +196,26 @@ public final class ModrinthRemoteModRepository implements RemoteModRepository {
 
     @Override
     public Stream<RemoteMod.Version> getRemoteVersionsById(String id) throws IOException {
+        return getRemoteVersions(id, null);
+    }
+
+    @Override
+    public Stream<RemoteMod.Version> getRemoteVersionsById(String id, String gameVersion) throws IOException {
+        return getRemoteVersions(id, gameVersion)
+                .filter(version -> version.gameVersions().contains(gameVersion));
+    }
+
+    private Stream<RemoteMod.Version> getRemoteVersions(String id, @Nullable String gameVersion) throws IOException {
         String modId = StringUtils.removePrefix(id, "local-");
-        List<ProjectVersion> versions = RemoteModCache.getOrFetch("mr:ver:" + modId, RemoteModCache.TTL_VERSIONS,
+        Map<String, String> query = new LinkedHashMap<>();
+        query.put("include_changelog", "false");
+        if (gameVersion != null) {
+            query.put("game_versions", JsonUtils.UGLY_GSON.toJson(List.of(gameVersion)));
+        }
+        List<ProjectVersion> versions = RemoteModCache.getOrFetch("mr:ver:" + modId + (gameVersion == null ? "" : ":" + gameVersion), RemoteModCache.TTL_VERSIONS,
                 JsonUtils.listTypeOf(ProjectVersion.class).getType(),
                 () -> {
-                    List<ProjectVersion> list = HttpRequest.GET(PREFIX + "/v2/project/" + modId + "/version")
+                    List<ProjectVersion> list = HttpRequest.GET(NetworkUtils.withQuery(PREFIX + "/v2/project/" + modId + "/version", query))
                             .getJson(new TypeToken<List<ProjectVersion>>() {
                             }.getType());
                     return list;
