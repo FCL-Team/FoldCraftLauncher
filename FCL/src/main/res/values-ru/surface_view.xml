@@ -1,0 +1,4 @@
+<resources>
+    <string name="surface_view_title">Использовать SurfaceView</string>
+    <string name="surface_view_desc">Экспериментальный режим. Вступит в силу при следующем запуске. Лупа ввода недоступна. При чёрном или повёрнутом экране отключите этот режим.</string>
+</resources>

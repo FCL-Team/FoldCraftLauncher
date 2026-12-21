@@ -1,0 +1,4 @@
+<resources>
+    <string name="surface_view_title">使用 SurfaceView 渲染</string>
+    <string name="surface_view_desc">实验性功能，下次启动游戏时生效。不支持输入放大镜。如出现黑屏或画面旋转，请关闭此选项。</string>
+</resources>

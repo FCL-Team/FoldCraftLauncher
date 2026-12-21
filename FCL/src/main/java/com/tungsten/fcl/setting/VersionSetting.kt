@@ -173,6 +173,13 @@ class VersionSetting : Cloneable {
             changed()
         }
 
+    var useSurfaceView: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            changed()
+        }
+
     var isVKDriverSystem: Boolean = false
         set(value) {
             if (field == value) return
@@ -265,6 +272,7 @@ class VersionSetting : Cloneable {
             it.serverIp = serverIp
             it.isIsolateGameDir = isIsolateGameDir
             it.graphicsBackend = graphicsBackend
+            it.useSurfaceView = useSurfaceView
             it.isVKDriverSystem = isVKDriverSystem
             it.controller = controller
             it.renderer = renderer
@@ -298,6 +306,7 @@ class VersionSetting : Cloneable {
                 addProperty("notRestoreModpack", src.isNotRestoreModpack)
                 addProperty("notCheckJVM", src.isNotCheckJVM)
                 addProperty("graphicsBackend", src.graphicsBackend)
+                addProperty("useSurfaceView", src.useSurfaceView)
                 addProperty("vulkanDriverSystem", src.isVKDriverSystem)
                 addProperty("controller", src.controller)
                 addProperty("renderer", src.renderer)
@@ -337,6 +346,7 @@ class VersionSetting : Cloneable {
                 vs.isNotRestoreModpack = json["notRestoreModpack"]?.asBoolean ?: false
                 vs.isNotCheckJVM = json["notCheckJVM"]?.asBoolean ?: false
                 vs.graphicsBackend = json["graphicsBackend"]?.asString ?: "default"
+                vs.useSurfaceView = json["useSurfaceView"]?.asBoolean ?: false
                 vs.isVKDriverSystem = json["vulkanDriverSystem"]?.asBoolean ?: false
                 vs.controller = json["controller"]?.asString ?: ("00000000")
                 vs.renderer =

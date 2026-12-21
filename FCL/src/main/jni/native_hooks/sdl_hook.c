@@ -2,6 +2,7 @@
 // 移植自 ZalithLauncher2 feat/sdl3，SDL3 集成核心 hook
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdatomic.h>
 
 #include "environ/environ.h"
 #include "utils.h"
@@ -301,15 +302,69 @@ proxyEglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list, EGLConfig *confi
     return fallbackResult;
 }
 
+// SDL may replace the Android EGLSurface on the UI thread while the game
+// thread still has the old drawable current. Keep context ownership thread-local.
+typedef EGLBoolean (*makeCurrentFn)(EGLDisplay, void *, void *, void *);
+typedef void *(*createWindowFn)(EGLDisplay, EGLConfig, void *, const EGLint *);
+static makeCurrentFn realBind;
+static createWindowFn realWindow;
+static atomic_uint windowSerial;
+static _Thread_local unsigned boundSerial;
+static _Thread_local EGLDisplay boundDisplay;
+static _Thread_local void *boundContext;
+static _Thread_local void *boundDraw;
+static _Thread_local int attempts;
+
+static void *trackWindow(EGLDisplay display, EGLConfig config, void *window, const EGLint *attrs) {
+    void *result = realWindow(display, config, window, attrs);
+    if (result) {
+        unsigned serial = atomic_fetch_add(&windowSerial, 1) + 1;
+        LOG_TO_I("FCL SurfaceView: EGL window created #%u", serial);
+    }
+    return result;
+}
+
+static EGLBoolean trackBind(EGLDisplay display, void *draw, void *read, void *context) {
+    EGLBoolean ok = realBind(display, draw, read, context);
+    if (ok) {
+        boundContext = draw == read ? context : NULL;
+        boundDisplay = display;
+        boundDraw = draw;
+        boundSerial = atomic_load(&windowSerial);
+        attempts = 0;
+    }
+    return ok;
+}
+
 static EGLBoolean proxyEglSwapBuffers(EGLDisplay dpy, void *surface) {
     if (sOrigEglSwapBuffers == NULL) return 0;
     calculateFPS();
-    return sOrigEglSwapBuffers(dpy, surface);
+    unsigned serial = atomic_load(&windowSerial);
+    bool recover = serial > 1 && surface && boundContext && boundDisplay == dpy &&
+                   (boundSerial != serial || boundDraw != surface) && attempts < 3;
+    if (recover) {
+        attempts++;
+        EGLBoolean ok = trackBind(dpy, surface, surface, boundContext);
+        LOG_TO_I("FCL SurfaceView: render thread rebind #%u result=%d", serial, ok);
+    }
+    EGLBoolean swapped = sOrigEglSwapBuffers(dpy, surface);
+    if (recover) LOG_TO_I("FCL SurfaceView: first swap #%u result=%d", serial, swapped);
+    return swapped;
 }
 
 // bytehook 与 dlsym 两条解析路径共用 EGL 代理注入
 static void *injectEglProxy(const char *name, void *resolved) {
     if (name == NULL) return resolved;
+    if (resolved && strncmp(name, "egl", 3) == 0 && getenv("FCL_SURFACE_VIEW") && isMobileGluesEgl()) {
+        if (strcmp(name, "eglMakeCurrent") == 0) {
+            if (!realBind) realBind = (makeCurrentFn) resolved;
+            return (void *) trackBind;
+        }
+        if (strcmp(name, "eglCreateWindowSurface") == 0) {
+            if (!realWindow) realWindow = (createWindowFn) resolved;
+            return (void *) trackWindow;
+        }
+    }
     if (strcmp(name, "eglChooseConfig") == 0) {
         if (resolved != NULL && sOrigEglChooseConfig == NULL) {
             sOrigEglChooseConfig = (eglChooseConfig_t) resolved;

@@ -397,6 +397,7 @@ class LauncherHelper(
             fclBridge.java = javaVersion.getVersion().toString()
             JVMActivity.setFCLBridge(fclBridge, MenuType.GAME)
             val bundle = Bundle()
+            bundle.putBoolean("useSurfaceView", setting.useSurfaceView)
             bundle.putString("controller", setting.controller)
             bundle.putString("TERRACOTTA_PLAYER", account.username)
             intent.putExtras(bundle)

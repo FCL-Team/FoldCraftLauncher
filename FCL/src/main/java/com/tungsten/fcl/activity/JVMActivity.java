@@ -13,6 +13,10 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
+import android.view.SurfaceView;
+import android.view.SurfaceHolder;
+import android.view.PixelCopy;
+import android.graphics.Bitmap;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -49,7 +53,9 @@ import java.util.logging.Level;
 
 public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextureListener {
 
-    private TextureView textureView;
+    private View renderView;
+    private SurfaceHolder gameHolder;
+    private int generation;
 
     /** 游戏渲染用的 native Surface，保留引用供系统降档后重新发起刷新率投票 */
     @Nullable
@@ -114,12 +120,61 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
         }
 
         menu = menuType == MenuType.GAME ? new GameMenu() : new JarExecutorMenu();
+        TextureView texture = findViewById(R.id.texture_view);
+        renderView = texture;
+        if (menuType == MenuType.GAME && getIntent().getBooleanExtra("useSurfaceView", false)) {
+            ViewGroup container = (ViewGroup) texture.getParent();
+            SurfaceView view = new SurfaceView(this);
+            try {
+                android.system.Os.setenv("FCL_SURFACE_VIEW", "1", true);
+            } catch (android.system.ErrnoException e) {
+                Logging.LOG.log(Level.WARNING, "Cannot enable SurfaceView EGL recovery", e);
+            }
+            // Keep the native window used by Vulkan/SDL while DeX hides the task.
+            if (Build.VERSION.SDK_INT >= 34) {
+                view.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
+            }
+            container.removeView(texture);
+            container.addView(view, 0, texture.getLayoutParams());
+            renderView = view;
+            gameHolder = view.getHolder();
+            gameHolder.addCallback(new SurfaceHolder.Callback() {
+                @Override public void surfaceCreated(SurfaceHolder holder) {
+                    // Wait for surfaceChanged so the buffer has its requested size.
+                }
+
+                @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+                    if (!holder.getSurface().isValid()) return;
+                    int[] target = resolveWindowSize(view.getWidth(), view.getHeight());
+                    if (target[0] <= 0 || target[1] <= 0) return;
+                    if (width != target[0] || height != target[1]) {
+                        resizeGameBuffer(target[0], target[1]);
+                        return;
+                    }
+                    if (gameSurface == null) {
+                        boolean firstLaunch = !isRunning;
+                        attachGameSurface(holder.getSurface(), null, view.getWidth(), view.getHeight());
+                        if (firstLaunch || output == 0) awaitFrame(view, generation, 0);
+                    } else {
+                        syncRenderSize();
+                    }
+                }
+
+                @Override public void surfaceDestroyed(SurfaceHolder holder) {
+                    if (gameSurface != null) detachGameSurface();
+                }
+            });
+            view.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+                if (r-l != or-ol || b-t != ob-ot) view.post(this::syncRenderSize);
+            });
+        } else {
+            texture.setOpaque(true);
+            texture.setAlpha(1.0f);
+            texture.setSurfaceTextureListener(this);
+        }
         menu.setup(this, fclBridge);
         GameService.start(this);
-        textureView = findViewById(R.id.texture_view);
-        textureView.setOpaque(true);
-        textureView.setAlpha(1.0f);
-        textureView.setSurfaceTextureListener(this);
+
         if (FCLBridge.FORCE_RESOLUTION) {
             applyForceResolutionLayout();
         }
@@ -142,11 +197,11 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
                 return;
             }
             if (imeHeight > 0) {
-                textureView.setTranslationY(-imeHeight);
+                renderView.setTranslationY(-imeHeight);
                 isTranslated = true;
             } else if (isTranslated) {
                 isTranslated = false;
-                textureView.setTranslationY(0);
+                renderView.setTranslationY(0);
             }
         });
         // 布局回调驱动强制分辨率 letterbox:小窗/分屏/全屏切换等窗口尺寸变化后按当前窗口重算。
@@ -156,7 +211,7 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
             if (!FCLBridge.FORCE_RESOLUTION) {
                 return;
             }
-            ViewGroup container = (ViewGroup) textureView.getParent();
+            ViewGroup container = (ViewGroup) renderView.getParent();
             if (container == null) {
                 return;
             }
@@ -174,11 +229,11 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
      * 等比缩放并水平居中，关闭时恢复全屏。游戏内菜单实时修改强制分辨率时也会调用。
      */
     public void applyForceResolutionLayout() {
-        ViewGroup.LayoutParams params = textureView.getLayoutParams();
+        ViewGroup.LayoutParams params = renderView.getLayoutParams();
         // letterbox 基准用 TextureView 父容器的实测尺寸,与视图布局落定区域同源,
         // 吸收小窗等窗口形态的装饰 inset 差异;容器与本窗口均尚未布局时(onCreate 早期)
         // 回退启动器快照,布局落定后由布局回调按实测重算
-        ViewGroup container = (ViewGroup) textureView.getParent();
+        ViewGroup container = (ViewGroup) renderView.getParent();
         View decorView = getWindow().getDecorView();
         int screenWidth;
         int screenHeight;
@@ -199,15 +254,15 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
             params.width = (int) (FCLBridge.FORCE_RESOLUTION_WIDTH * FCLBridge.FORCE_RESOLUTION_SCALE);
             params.height = (int) (FCLBridge.FORCE_RESOLUTION_HEIGHT * FCLBridge.FORCE_RESOLUTION_SCALE);
             FCLBridge.FORCE_RESOLUTION_START_SIZE = (screenWidth - params.width) / 2;
-            textureView.setX(FCLBridge.FORCE_RESOLUTION_START_SIZE);
+            renderView.setX(FCLBridge.FORCE_RESOLUTION_START_SIZE);
         } else {
             FCLBridge.FORCE_RESOLUTION_SCALE = -1;
             FCLBridge.FORCE_RESOLUTION_START_SIZE = -1;
             params.width = ViewGroup.LayoutParams.MATCH_PARENT;
             params.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            textureView.setX(0);
+            renderView.setX(0);
         }
-        textureView.setLayoutParams(params);
+        renderView.setLayoutParams(params);
     }
 
     /** 按当前模式计算游戏渲染窗口尺寸：强制分辨率取固定值,普通模式 = 视图尺寸 × windowScale(宽含 cursorOffset),工具页用默认值 */
@@ -312,17 +367,22 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
 
     @Override
     public void onSurfaceTextureAvailable(@NonNull SurfaceTexture surfaceTexture, int i, int i1) {
-        Surface nativeSurface = new Surface(surfaceTexture);
+        attachGameSurface(new Surface(surfaceTexture), surfaceTexture, i, i1);
+    }
+
+    private void attachGameSurface(Surface nativeSurface, @Nullable SurfaceTexture surfaceTexture, int i, int i1) {
+        fclBridge.setSurfaceDestroyed(false);
+        fclBridge.setSurfaceTexture(surfaceTexture);
+        Logging.LOG.info("Game output attached: " + renderView.getClass().getSimpleName() + " generation=" + generation);
         gameSurface = nativeSurface;
         applyMaxRefreshRatePolicy();
         if (isRunning) {
-            fclBridge.setSurfaceTexture(surfaceTexture);
             CallbackBridge.setupBridgeWindow(nativeSurface);
-            SdlBridge.prepareSurface(this, nativeSurface, (ViewGroup) textureView.getParent(), this);
+            SdlBridge.prepareSurface(this, nativeSurface, (ViewGroup) renderView.getParent(), this);
             // surface 重建后新 SurfaceTexture 的 buffer 回落视图尺寸,须按当前模式恢复渲染尺寸并
             // 重发窗口状态,否则渲染 buffer 与游戏窗口尺寸错位(黑边、点击与 UI 不对齐)
             int[] size = resolveWindowSize(i, i1);
-            surfaceTexture.setDefaultBufferSize(size[0], size[1]);
+            resizeGameBuffer(size[0], size[1]);
             CallbackBridge.windowWidth = size[0];
             CallbackBridge.windowHeight = size[1];
             SdlBridge.syncResolution(size[0], size[1]);
@@ -332,34 +392,73 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
         }
         isRunning = true;
         Logging.LOG.log(Level.INFO, "surface ready, start jvm now!");
-        fclBridge.setSurfaceDestroyed(false);
         int[] size = resolveWindowSize(i, i1);
         int width = size[0];
         int height = size[1];
         if (menuType == MenuType.GAME) {
-            menu.getInput().initExternalController(textureView);
+            // Keep keyboard focus and pointer capture, without Android's full-view tint.
+            if (gameHolder != null && Build.VERSION.SDK_INT >= 26) renderView.setDefaultFocusHighlightEnabled(false);
+            menu.getInput().initExternalController(renderView);
             GameOption gameOption = new GameOption(Objects.requireNonNull(menu.getBridge()).getGameDir());
             gameOption.set("fullscreen", "false");
             gameOption.set("overrideWidth", String.valueOf(width));
             gameOption.set("overrideHeight", String.valueOf(height));
             gameOption.save();
         }
-        surfaceTexture.setDefaultBufferSize(width, height);
+        resizeGameBuffer(width, height);
         // SDL 集成：初始化 SDL 运行时并绑定 Surface（游戏 JVM 侧 SDL_Init 时再完成加载）
         CallbackBridge.windowWidth = width;
         CallbackBridge.windowHeight = height;
-        SdlBridge.prepareSurface(this, nativeSurface, (ViewGroup) textureView.getParent(), this);
+        SdlBridge.prepareSurface(this, nativeSurface, (ViewGroup) renderView.getParent(), this);
         fclBridge.execute(nativeSurface, menu.getCallbackBridge());
-        fclBridge.setSurfaceTexture(surfaceTexture);
         fclBridge.pushEventWindow(width, height);
     }
 
     @Override
     public void onSurfaceTextureSizeChanged(@NonNull SurfaceTexture surfaceTexture, int i, int i1) {
-        int[] size = resolveWindowSize(i, i1);
+        syncRenderSize();
+    }
+
+    public void resizeGameBuffer(int width, int height) {
+        if (width <= 0 || height <= 0) return;
+        if (gameHolder != null) {
+            gameHolder.setFixedSize(width, height);
+        } else if (renderView instanceof TextureView texture && texture.getSurfaceTexture() != null) {
+            texture.getSurfaceTexture().setDefaultBufferSize(width, height);
+        }
+    }
+
+    private void awaitFrame(SurfaceView view, int token, int attempt) {
+        if (generation != token || gameSurface == null || isDestroyed()) return;
+        if (attempt >= 300) {
+            menu.onGraphicOutput();
+            output = 2;
+            return;
+        }
+        Bitmap pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(view, pixel, result -> {
+                pixel.recycle();
+                if (token != generation || isDestroyed()) return;
+                if (result == PixelCopy.SUCCESS) {
+                    menu.onGraphicOutput();
+                    output = 2;
+                } else {
+                    view.postDelayed(() -> awaitFrame(view, token, attempt + 1), 200);
+                }
+            }, view.getHandler());
+        } catch (IllegalArgumentException ex) {
+            pixel.recycle();
+            view.postDelayed(() -> awaitFrame(view, token, attempt + 1), 200);
+        }
+    }
+
+    private void syncRenderSize() {
+        if (gameSurface == null || !gameSurface.isValid() || renderView.getWidth() <= 0 || renderView.getHeight() <= 0) return;
+        int[] size = resolveWindowSize(renderView.getWidth(), renderView.getHeight());
         int width = size[0];
         int height = size[1];
-        surfaceTexture.setDefaultBufferSize(width, height);
+        resizeGameBuffer(width, height);
         CallbackBridge.windowWidth = width;
         CallbackBridge.windowHeight = height;
         // SDL 侧同步分辨率
@@ -369,12 +468,19 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
 
     @Override
     public boolean onSurfaceTextureDestroyed(@NonNull SurfaceTexture surfaceTexture) {
+        detachGameSurface();
+        return true;
+    }
+
+    private void detachGameSurface() {
+        Logging.LOG.info("Game output detached: generation=" + generation);
+        generation++;
+        fclBridge.setSurfaceTexture(null);
         fclBridge.setSurfaceDestroyed(true);
         gameSurface = null;
         if (SdlBridge.getSdlEnabled() && SDLActivity.getSDLSurface() != null) {
             SDLActivity.getSDLSurface().surfaceDestroyed();
         }
-        return true;
     }
 
     private int output = 0;
@@ -479,9 +585,7 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
     @Override
     protected void onPostResume() {
         super.onPostResume();
-        if (textureView != null && textureView.getSurfaceTexture() != null) {
-            textureView.post(() -> onSurfaceTextureSizeChanged(textureView.getSurfaceTexture(), textureView.getWidth(), textureView.getHeight()));
-        }
+        if (renderView != null) renderView.post(this::syncRenderSize);
     }
 
     @Override
@@ -489,9 +593,7 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
         super.onConfigurationChanged(newConfig);
         // 窗口尺寸变化(分屏、小窗、折叠屏等)后恢复渲染状态:buffer 与窗口事件按新视图尺寸重发,
         // 强制分辨率 letterbox 由布局回调按稳定后的窗口尺寸重算(回调期 decorView 尺寸尚未稳定)
-        if (textureView != null && textureView.getSurfaceTexture() != null) {
-            textureView.post(() -> onSurfaceTextureSizeChanged(textureView.getSurfaceTexture(), textureView.getWidth(), textureView.getHeight()));
-        }
+        if (renderView != null) renderView.post(this::syncRenderSize);
     }
 
     @Override

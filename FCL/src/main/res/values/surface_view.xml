@@ -1,0 +1,4 @@
+<resources>
+    <string name="surface_view_title">Use SurfaceView</string>
+    <string name="surface_view_desc">Experimental. Applies on next launch. Input magnifier unavailable. Disable if the screen is black or rotated.</string>
+</resources>

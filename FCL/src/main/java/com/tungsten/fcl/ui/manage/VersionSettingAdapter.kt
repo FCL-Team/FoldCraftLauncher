@@ -202,6 +202,13 @@ class VersionSettingAdapter(
                 group = SettingGroup.Render,
             )
             result += Row.SwitchRow(
+                R.string.surface_view_title,
+                { versionSetting.useSurfaceView },
+                { versionSetting.useSurfaceView = it },
+                descriptionRes = R.string.surface_view_desc,
+                group = SettingGroup.Render,
+            )
+            result += Row.SwitchRow(
                 R.string.settings_fcl_vulkan_driver_system,
                 { versionSetting.isVKDriverSystem },
                 { listener.onSpecialSwitch(VersionSettingTag.VULKAN, it) },
