@@ -25,7 +25,6 @@ import com.tungsten.fclcore.mod.LocalModFile
 import com.tungsten.fclcore.mod.ModLoaderType
 import com.tungsten.fclcore.mod.RemoteMod
 import com.tungsten.fclcore.util.Logging
-import com.tungsten.fclcore.util.StringUtils
 import com.tungsten.fcllibrary.component.theme.ThemeEngine
 import com.tungsten.fcllibrary.util.LocaleUtils
 import kotlinx.coroutines.Dispatchers
@@ -255,7 +254,7 @@ class LocalModListAdapter(
             modInfoObject.active.set(checked)
             onChecked.invoke()
         }
-        binding.name.text = modInfoObject.title
+        binding.name.text = modInfoObject.displayName
         val tag = getTag(modInfoObject)
         binding.tag.text = tag
         binding.tag.visibility = if (tag == "") View.GONE else View.VISIBLE
@@ -356,6 +355,7 @@ class LocalModListAdapter(
             if (isActive) {
                 mod?.let {
                     applyRemoteMod(binding, it, modInfoObject)
+                    modListPage.onRemoteModLoaded(modInfoObject)
                 }
             }
         }
@@ -379,14 +379,8 @@ class LocalModListAdapter(
         binding.icon.visibility = View.VISIBLE
         Glide.with(binding.icon).load(mod.iconUrl).error(drawable)
             .into(binding.icon)
-        binding.name.text = mod.title
+        binding.name.text = modInfoObject.displayName
         binding.jump.visibility = View.VISIBLE
-        modInfoObject.projectInfo?.let { projectInfo ->
-            val name = projectInfo.mainName()
-            if (name.isNotEmpty() && StringUtils.containsChinese(name)) {
-                binding.name.text = "[${name}]${mod.title}"
-            }
-        }
     }
 
     override fun getItemCount(): Int {
