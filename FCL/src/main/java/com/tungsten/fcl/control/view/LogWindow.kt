@@ -1,18 +1,21 @@
 package com.tungsten.fcl.control.view
 
 import android.content.Context
+import android.graphics.Color
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.tungsten.fcl.R
 import com.tungsten.fcl.databinding.ItemLogLineBinding
+import com.tungsten.fcllibrary.component.theme.ThemeEngine
 
 /**
  * 以行为单位显示最近的日志，日志线程只写缓冲，UI 线程按固定间隔批量刷新列表。
@@ -31,9 +34,10 @@ class LogWindow @JvmOverloads constructor(
         }
     }
 
-    private val logAdapter = LogLineAdapter(autoTint)
+    private val logAdapter = LogLineAdapter()
     private val refreshHandler = Handler(Looper.getMainLooper())
     private val refreshRunnable = Runnable { flush() }
+    private val themeListener = Runnable { applyTextColor() }
     private val lock = Any()
 
     /** 完整的日志行，数量不超过 [MAX_LINES] */
@@ -69,12 +73,18 @@ class LogWindow @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (autoTint) {
+            ThemeEngine.registerEvent(this, themeListener)
+        }
         if (ready) {
             setActive(isShown)
         }
     }
 
     override fun onDetachedFromWindow() {
+        if (autoTint) {
+            ThemeEngine.unregisterEvent(this)
+        }
         if (ready) {
             checkTailAfterLayout = false
             setActive(false)
@@ -188,6 +198,14 @@ class LogWindow @JvmOverloads constructor(
         }
     }
 
+    private fun applyTextColor() {
+        val color = ThemeEngine.theme.value?.autoTint ?: Color.BLACK
+        logAdapter.textColor = color
+        for (index in 0 until childCount) {
+            (getChildAt(index) as? TextView)?.setTextColor(color)
+        }
+    }
+
     private fun scrollToTail() {
         val position = logAdapter.itemCount - 1
         if (position < 0) {
@@ -225,17 +243,18 @@ class LogWindow @JvmOverloads constructor(
     }
 }
 
-private class LogLineAdapter(private val autoTint: Boolean) :
+private class LogLineAdapter :
     ListAdapter<LogLine, LogLineAdapter.ViewHolder>(DIFF) {
 
+    var textColor: Int = Color.BLACK
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-        val binding = ItemLogLineBinding.inflate(LayoutInflater.from(parent.context), parent, false)
-        binding.root.setAutoTint(autoTint)
-        return ViewHolder(binding)
+        return ViewHolder(ItemLogLineBinding.inflate(LayoutInflater.from(parent.context), parent, false))
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         holder.binding.root.text = getItem(position).text
+        holder.binding.root.setTextColor(textColor)
     }
 
     class ViewHolder(val binding: ItemLogLineBinding) : RecyclerView.ViewHolder(binding.root)
