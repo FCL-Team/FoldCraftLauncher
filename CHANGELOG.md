@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.3.5.4] - 2026-12-22
+
+### 中文
+
+#### ⚡ 优化
+
+1. **游戏内日志窗口改用 RecyclerView 重写 (#2115)**：旧实现 `LogWindow` 是 `ScrollView` 内嵌单个 `FCLTextView`，每条日志都 `append` 到同一文本并滚到底部，行数增长后文本重排与整段重绘都会阻塞 UI 线程。现 `LogWindow` 改为 `RecyclerView` 子类，内部 `LogLineAdapter` 使用 `ListAdapter` + `DiffUtil` 按行 id 增量更新；日志线程只在 `synchronized` 块内把字符写入 `lines`（上限 100 行、单行上限 2048 字符、忽略 `\r`）与未换行的 `partialLine`，并以 100ms 间隔合并一次 `flush()`，由 UI 线程批量构建快照提交列表。窗口不可见或脱离窗口时 `active` 置为 false 并清空缓冲，避免后台持续排版；用户主动滚动后不再强制跟随，原本贴底时则在布局完成后检查 `canScrollVertically(1)` 并调用 `scrollToTail()`，高于视口的尾行用 `scrollToPositionWithOffset` 底部对齐。`auto_log_tint` 属性改由 `LogWindow` 统一监听主题回调并重新着色可见行，不再依赖 `FCLTextView`；`GameMenu` / `JarExecutorMenu` 的显隐调用同步改用 `View.VISIBLE` / `View.GONE`。
+
+#### 🐛 修复
+
+1. **首页皮肤预览在熄屏/切后台后消失 (#2058 #2096)**：`MainUI.onPause` 此前用 `View.GONE` 隐藏 `SkinViewer`，这会销毁 `SurfaceTexture` 与 EGL 上下文，而渲染线程初始化失败或 `eglSwapBuffers` 失败时直接停止不再恢复，`onResume` 又受 `isShowing()` 限制，回到前台后皮肤保持空白。现 `onPause` 只调用 `onPause()` 停帧、不再改可见性；`SkinViewer` 记忆当前 `SurfaceTexture` 与宽高，新增可重复调用的 `ensureRendering()`，在 `onResume`、`onAttachedToWindow`、`onWindowVisibilityChanged` 与尺寸变化时触发恢复。EGL 资源与 `Choreographer` 帧循环状态全部移入内部 `RenderWorker`，EGL 重建在其渲染线程内完成；`initEGL` 失败标记 `eglInvalid` 并在下一次恢复入口重试，`eglSwapBuffers` 失败立即重建（单次帧循环最多重试一次，仍失败则停帧等待下次恢复），并修复 `releaseRenderThread` 误杀新线程的竞态；`SkinRenderer.onSurfaceChanged` 对 0 尺寸直接返回，避免 NaN 投影矩阵。`MainUI.onResume` 改用 `isAttachedToWindow()` 判断当前页。
+2. **下载详情页请求失败时错误状态被加载状态覆盖 (#2107)**：`RemoteModDownloadPage` / `RemoteModInfoPage` 的版本与截图请求在 `whenComplete` 中先调用 `setLoading(false)` 再处理异常，而 `setLoading(false)` 会把内容区重新设为可见，盖住只显示重试按钮的失败视图；依赖加载回调更是在异常时访问为 null 的 `result` 触发空指针异常，重试入口直接消失。现异常分支先 `setFailed()` 后直接返回，不再调用 `setLoading(false)`；`setLoading` 与 `setScreenshotLoading` 在每次调用时都把 `retry` / `screenshotRetry` 置为 `GONE`，请求失败只保留重试入口。
+3. **版本列表贴顶时顶部新增条目不可见**：`InstallerListPage` 与 `VersionInstallPage` 的 `applyFilters()` 直接调用 `adapter.submitList(...)`，列表处于顶部时新增条目插入头部，RecyclerView 为保持锚点会继续显示旧条目，新条目落在视野上方。现提交前记录 `!recyclerView.canScrollVertically(-1)`，在 `ListAdapter` 的提交完成回调里若原本贴顶则 `scrollToPosition(0)`，已下滑时保留当前位置。
+
+#### 🔧 其他
+
+1. **内置游戏版本数据更新**：`assets/game/versions.txt` 追加 `26.4-snapshot-8` ~ `26.4-snapshot-10`、`26.4-pre-1` ~ `26.4-pre-3`、`26.4-rc-1`、`26.4-rc-2`、`26.4`、`26.4.1-rc-1` ~ `26.4.1-rc-4` 与 `26.4.1`，这些版本可直接在版本列表中安装。
+
+### English
+
+#### ⚡ Improvements
+
+1. **In-game log window rewritten with RecyclerView (#2115)**: The old `LogWindow` was a `ScrollView` wrapping a single `FCLTextView` that appended every log and scrolled to the bottom, so once the line count grew, text relayout and whole-view repainting blocked the UI thread. `LogWindow` is now a `RecyclerView` subclass whose `LogLineAdapter` is a `ListAdapter` + `DiffUtil` that updates incrementally by line id; the logging thread only writes characters into `lines` (max 100 lines, max 2048 chars per line, `\r` ignored) and the unterminated `partialLine` inside a `synchronized` block, coalescing refresh work into one `flush()` every 100ms so the UI thread builds a snapshot and submits it in batches. When the window is hidden or detached, `active` becomes false and the buffer is cleared, so nothing lays out in the background; a user who scrolls up is no longer forced along, while a list that was pinned to the bottom checks `canScrollVertically(1)` after layout and calls `scrollToTail()`, bottom-aligning a last line taller than the viewport through `scrollToPositionWithOffset`. The `auto_log_tint` attribute is now handled by `LogWindow`, which listens to theme callbacks and recolors the visible rows instead of relying on `FCLTextView`; visibility calls in `GameMenu` / `JarExecutorMenu` now use `View.VISIBLE` / `View.GONE`.
+
+#### 🐛 Bug Fixes
+
+1. **Home screen skin preview disappearing after screen lock or going to the background (#2058 #2096)**: `MainUI.onPause` used to hide `SkinViewer` with `View.GONE`, which destroyed the `SurfaceTexture` and the EGL context; the render thread stopped for good when initialization or `eglSwapBuffers` failed, and `onResume` was also gated by `isShowing()`, so the skin stayed blank after returning to the foreground. `onPause` now only calls `onPause()` to stop frames and no longer changes visibility; `SkinViewer` remembers the current `SurfaceTexture` and its size and gained a repeatable `ensureRendering()` that triggers recovery from `onResume`, `onAttachedToWindow`, `onWindowVisibilityChanged` and size changes. The EGL resources and the `Choreographer` frame loop state moved into an inner `RenderWorker`, and EGL is rebuilt on its render thread; a failed `initEGL` sets `eglInvalid` to retry at the next recovery entry point, a failed `eglSwapBuffers` rebuilds immediately (at most one retry per frame loop, then stops frames until the next recovery), the race where `releaseRenderThread` killed a new thread was fixed, and `SkinRenderer.onSurfaceChanged` returns early for zero sizes to avoid a NaN projection matrix. `MainUI.onResume` now uses `isAttachedToWindow()` to check the current page.
+2. **Error state on download detail pages overwritten by the loading state after a failed request (#2107)**: The version and screenshot requests in `RemoteModDownloadPage` / `RemoteModInfoPage` called `setLoading(false)` before handling the exception in `whenComplete`, and `setLoading(false)` made the content area visible again on top of the failure view that only shows the retry button; the dependency callback additionally dereferenced a null `result` on failure, throwing a `NullPointerException` and losing the retry entry altogether. The failure branch now calls `setFailed()` and returns immediately without calling `setLoading(false)`; both `setLoading` and `setScreenshotLoading` always set `retry` / `screenshotRetry` to `GONE`, so a failed request only leaves the retry entry visible.
+3. **New entries at the top invisible when the version list is scrolled to the top**: `applyFilters()` in `InstallerListPage` and `VersionInstallPage` called `adapter.submitList(...)` directly, so when the list was at the top and new entries were inserted at the head, RecyclerView kept its anchor and continued showing the old entries, leaving the new ones above the viewport. The code now records `!recyclerView.canScrollVertically(-1)` before submitting, and `scrollToPosition(0)` in the `ListAdapter` commit callback when the list was at the top, keeping the position when it was already scrolled down.
+
+#### 🔧 Other
+
+1. **Built-in game version data updated**: `assets/game/versions.txt` now includes `26.4-snapshot-8` ~ `26.4-snapshot-10`, `26.4-pre-1` ~ `26.4-pre-3`, `26.4-rc-1`, `26.4-rc-2`, `26.4`, `26.4.1-rc-1` ~ `26.4.1-rc-4` and `26.4.1`, which can be installed directly from the version list.
+
 ## [1.3.5.3] - 2026-12-17
 
 ### 中文
