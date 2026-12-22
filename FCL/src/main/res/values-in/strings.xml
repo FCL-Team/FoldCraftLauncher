@@ -30,7 +30,7 @@
     <string name="plugin_type_renderer">Perender</string>
     <string name="plugin_type_driver">Pengemudi</string>
     <string name="plugin_type_native">Perpustakaan Asli</string>
-    <string name="plugin_enable">Mengaktifkan</string>
+    <string name="plugin_enable">Nyalakan</string>
     <string name="plugin_uninstall">Hapus instalasi</string>
     <string name="plugin_miolibpatcher_desc">Patch bytecode JVM yang memperbaiki masalah kompatibilitas mod pada Android</string>
     <string name="plugin_miolibpatcher_alc10">Patch ALC10</string>
@@ -43,7 +43,7 @@
     <string name="about_sponsor">Sponsor</string>
     <string name="about_source">Sumber Terbuka</string>
     <string name="about_desc">Fold Craft Launcher adalah Launcher Minecraft Android, memungkinkan pengguna untuk meluncurkan Minecraft: Java Edition di perangkat Android.\n\nFold Craft Launcher dikembangkan oleh FCL-Team.\n\nSebagian besar fitur Fold Craft Launcher dimodifikasi berdasarkan HMCLCore.\n\nAplikasi ini meminjam dan mengutip beberapa kode dari PojavLauncher dan Boat, jadi jika Anda akan mendistribusikan aplikasi ini, silakan ikuti Lisensi GPL-v3.</string>
-    <string name="account_add_server">Tambahkan Server Otentikasi</string>
+    <string name="account_add_server">Tambahkan Server Autentikasi</string>
     <string name="account_add_server_url">URL Server</string>
     <string name="account_add_server_name">Nama Server</string>
     <string name="account_cape">Jubah</string>
@@ -53,19 +53,19 @@
     <string name="account_create_external">Buat Akun Eksternal</string>
     <string name="account_create_username">Nama pengguna</string>
     <string name="account_create_password">Kata sandi</string>
-    <string name="account_create_server">Server Otentikasi</string>
-    <string name="account_create_server_not_select">Tidak Ada Server Otentikasi</string>
+    <string name="account_create_server">Server Autentikasi</string>
+    <string name="account_create_server_not_select">Tidak Ada Server Autentikasi</string>
     <string name="account_create_home">Rumah</string>
     <string name="account_create_register">Daftar</string>
     <string name="account_create_alert">Silakan beri info akun terlebih dahulu!</string>
-    <string name="account_injector_server">Server Otentikasi</string>
+    <string name="account_injector_server">Server Autentikasi</string>
     <string name="account_login">Login</string>
     <string name="account_methods_offline">Akun Offline</string>
     <string name="account_methods_offline_name_invalid">Di bawah kondisi normal, nama pengguna game hanya boleh mengandung karakter English, angka, dan garis miring, dan panjangnya tidak boleh melebihi 16 karakter.\nBeberapa nama pengguna yang sah: Tungsten, Tungsten_123;\nBeberapa nama pengguna yang tidak sah: Exam ple, Exam-a_%%%, Tungsten_hello_world_hello_world.\nJika Anda percaya bahwa ada mod atau plugin yang sesuai di sisi server untuk menghapus batasan ini, Anda dapat abaikan peringatan ini.</string>
     <string name="account_methods_yggdrasil">Akun Mojang</string>
     <string name="account_methods_authlib_injector">Akun Eksternal</string>
     <string name="account_methods_microsoft">Akun Microsoft</string>
-    <string name="account_failed">Gagal menyegarkan akun</string>
+    <string name="account_failed">Gagal muat ulang akun</string>
     <string name="account_failed_expired">Kredensial telah kadaluwarsa, Anda harus menghapus akun Anda dan masuk kembali.</string>
     <string name="account_failed_no_character">Tidak ada karakter yang terkait dengan akun ini.</string>
     <string name="account_failed_connect_authentication_server">Tidak dapat menghubungi server otentikasi, koneksi Internet Anda mungkin tidak aktif.</string>
@@ -484,4 +484,12 @@
     <string name="game_crash_reason_mod_resolution_conflict">Permainan mengalami gangguan karena mod yang saling bertentangan.\n\n%1$s tidak kompatibel dengan %2$s.</string>
     <string name="help_category">Kategori</string>
     <string name="file_browser_mode_browse">Telusuri File</string>
+    <string name="game_crash_reason_mod_resolution_missing">Game mengalami crash karena beberapa mod dependensi belum terpasang.\n\n%1$s membutuhkan mod: %2$s.\n\nIni berarti Anda harus mengunduh dan memasang %2$s terlebih dahulu untuk melanjutkan permainan.</string>
+    <string name="menu_controls_style">Gaya</string>
+    <string name="modrinth_category_tweaks">Perubahan kecil</string>
+    <string name="settings_launcher_animation_speed">Kecepatan Animasi</string>
+    <string name="mods_check_updates_source">Sumber</string>
+    <string name="menu_settings_quick_input_button">Mengelola</string>
+    <string name="install_installer_install_offline_extension">Pemasang Forge/OptiFine</string>
+    <string name="settings_fcl_renderer_desc">Pilih implementasi renderer OpenGL.</string>
 </resources>
