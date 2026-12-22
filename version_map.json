@@ -1,20 +1,20 @@
 [
   {
     "type": "release",
-    "versionCode": 1353,
-    "versionName": "1.3.5.3",
-    "date": "2026.12.17",
+    "versionCode": 1354,
+    "versionName": "1.3.5.4",
+    "date": "2026.12.22",
     "description": [
       {
         "lang": "en",
-        "text": "(Translated from Chinese by AI)\n1. Updated the built-in JRE 25 to 25.0.6, fixing the missing JLI Holder method (#2063 #2090)\n2. Fixed the crash page going black or crashing on long logs: logs are scanned in a streaming way into a line index and read on demand, shown line by line in a virtualized list with a draggable scrollbar, and the Fabric error block and hs_err path are extracted during the scan (#2109)\n3. Fixed MioLibPatcher-related crashes: added a MessageBuffer patch that makes msgpack fall back to the Unsafe implementation to fix MTR 4.0.5 crashes (#2094), and moved the oshi 7.x libc stub methods into the target class itself to fix initialization failing with a missing class (#2102 #2103)\n4. Fixed the unchecked checkbox on selected mod list rows being invisible because it shared the row background color; the selected row now uses a dark outline and the colors are correct in dark themes (#2108)"
+        "text": "(Translated from Chinese by AI)\n1. Added built-in game version data for the 26.4 and 26.4.1 series\n2. Rewrote the in-game log window with RecyclerView, batching log updates on the UI thread to improve output performance (#2115)\n3. Fixed the home screen skin preview disappearing after screen lock or going to the background (#2058 #2096)\n4. Fixed the error state on download detail and mod info pages being overwritten by the loading state when a request fails (#2107)\n5. Fixed new entries at the top being invisible when the version list is scrolled to the top"
       },
       {
         "lang": "zh_CN",
-        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.更新内置 JRE 25 至 25.0.6，修复 JLI Holder 方法缺失 (#2063 #2090)\n2.修复崩溃页打开长日志时黑屏闪退：日志改为流式扫描建立行索引并按需读取，用虚拟化列表逐行展示并附可拖动滚动条，Fabric 报错区块与 hs_err 路径在扫描时同步提取 (#2109)\n3.修复 MioLibPatcher 相关崩溃：为 msgpack 增加 MessageBuffer 补丁并回退 Unsafe 实现，修复 MTR 4.0.5 崩溃 (#2094)；将 oshi 7.x 的 libc 桩方法改为注入目标类本身，修复缺失类导致的初始化失败 (#2102 #2103)\n4.修复模组列表选中行的未勾选复选框与行背景同色不可见：选中行改用暗色描边，并修正暗色主题下的取色 (#2108)"
+        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.新增 26.4 与 26.4.1 系列内置游戏版本数据\n2.使用 RecyclerView 重写游戏内日志窗口，UI 线程批量刷新日志以优化输出性能 (#2115)\n3.修复首页皮肤预览在熄屏或切后台后消失的问题 (#2058 #2096)\n4.修复下载详情页与模组信息页请求失败时错误状态被加载状态覆盖的问题 (#2107)\n5.修复版本列表贴顶时顶部新增条目不可见的问题"
       }
     ],
-    "netdiskUrl": "https://pan.quark.cn/s/a8e77f2dec9f",
-    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.3/FCL-release-1.3.5.3-all.apk"
+    "netdiskUrl": "https://pan.quark.cn/s/47b6f9388cbb",
+    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.4/FCL-release-1.3.5.4-all.apk"
   }
 ]
