@@ -63,7 +63,7 @@ public class TouchPad extends View {
     // 触摸坐标全程 float：中途取整会让慢移时的小步长增量整体丢失，转视角顿挫
     private float downX;
     private float downY;
-    // 捕获态手势起点：MOVE 中 downX/downY 会随逐帧增量推进，点击判定的总位移须用按下位置
+    // 捕获态手势起点：MOVE 中 downX/downY 会随逐帧增量推进，点击判定与长按阈值须用按下位置的总位移
     private float gestureDownX;
     private float gestureDownY;
     private long downTime;
@@ -324,7 +324,10 @@ public class TouchPad extends View {
                     if (gameMenu.getInput().acquireLookOwner(POINTER_ID)) {
                         FCLBridge.pushEventLookDelta(gameDX, gameDY);
                     }
-                    if ((Math.abs(gameDX) > 1 || Math.abs(gameDY) > 1) && System.currentTimeMillis() - downTime < 400) {
+                    // 位移超过点击容差才撤掉长按计时，容差内的抖动仍可继续长按
+                    if ((Math.abs(newDownX - gestureDownX) > TouchClickDetector.toleranceXPx(gameMenu.getMenuSetting(), getContext())
+                            || Math.abs(newDownY - gestureDownY) > TouchClickDetector.toleranceYPx(gameMenu.getMenuSetting(), getContext()))
+                            && System.currentTimeMillis() - downTime < 400) {
                         handler.removeCallbacks(runnable);
                     }
                     break;

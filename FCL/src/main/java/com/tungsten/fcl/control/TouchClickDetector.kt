@@ -22,9 +22,7 @@ object TouchClickDetector {
     ): Boolean {
         val minMs = setting.touchClickMinMs.coerceAtLeast(0)
         val maxMs = setting.touchClickMaxMs.coerceAtLeast(0)
-        // 最小值大于最大值时以最大值为准，避免该手势永远不成立
-        val lower = minMs.coerceAtMost(maxMs)
-        if (elapsedMs < lower || elapsedMs > maxMs) {
+        if (elapsedMs < minMs || elapsedMs > maxMs) {
             return false
         }
         return abs(deltaX) <= toleranceXPx(setting, context) &&

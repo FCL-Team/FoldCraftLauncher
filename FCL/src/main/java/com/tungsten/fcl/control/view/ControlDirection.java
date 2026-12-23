@@ -477,7 +477,7 @@ public class ControlDirection extends RelativeLayout implements CustomView {
 
     private float downX;
     private float downY;
-    // 摇杆点击判定的手势起点：downX/downY 会被推杆基准复用，起点单独记录
+    // 摇杆点击判定与推杆阈值的手势起点（屏幕坐标）：跟随模式下视图会在按下时移动，不能用局部坐标计算总位移
     private float gestureDownX;
     private float gestureDownY;
     private float positionX;
@@ -676,8 +676,8 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                                         && event.getY() <= (float) ((getSize() / 2) + (rockerSize / 2)))) {
                             downTime = System.currentTimeMillis();
                             startClick = true;
-                            gestureDownX = event.getX();
-                            gestureDownY = event.getY();
+                            gestureDownX = event.getRawX();
+                            gestureDownY = event.getRawY();
                             int deltaX = (int) (event.getX() - (getSize() / 2));
                             int deltaY = (int) (event.getY() - (getSize() / 2));
                             int targetX = (int) (getX() + deltaX);
@@ -695,9 +695,9 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                             downY = event.getY();
                             startRecord = true;
                         } else if (!startClick
-                                || Math.abs(event.getX() - gestureDownX)
+                                || Math.abs(event.getRawX() - gestureDownX)
                                 > TouchClickDetector.toleranceXPx(menu.getMenuSetting(), getContext())
-                                || Math.abs(event.getY() - gestureDownY)
+                                || Math.abs(event.getRawY() - gestureDownY)
                                 > TouchClickDetector.toleranceYPx(menu.getMenuSetting(), getContext())) {
                             handleRockerEvent((int) event.getX(), (int) event.getY());
                         }
@@ -707,7 +707,7 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                         startRecord = false;
                         if (startClick && TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
                                 System.currentTimeMillis() - downTime,
-                                event.getX() - gestureDownX, event.getY() - gestureDownY)) {
+                                event.getRawX() - gestureDownX, event.getRawY() - gestureDownY)) {
                             startClick = false;
                             clickCount++;
                             if (clickCount == 1) {

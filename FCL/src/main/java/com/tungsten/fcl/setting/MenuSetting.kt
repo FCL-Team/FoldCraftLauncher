@@ -339,6 +339,15 @@ class MenuSetting {
 
         /** 触摸点击判定默认值：垂直位移容差（dp） */
         const val DEFAULT_TOUCH_CLICK_TOLERANCE_Y_DP = 8
+
+        /** 触摸点击判定最短按压时长的可调范围（ms） */
+        val TOUCH_CLICK_MIN_MS_RANGE = 0..200
+
+        /** 触摸点击判定最长按压时长的可调范围（ms） */
+        val TOUCH_CLICK_MAX_MS_RANGE = 30..350
+
+        /** 触摸点击判定位移容差的可调范围（dp） */
+        val TOUCH_CLICK_TOLERANCE_DP_RANGE = 0..30
     }
 
     /** 指针捕获/释放切换快捷键（FCLKeycodes），0 表示未设置；配合修饰键使用 */
@@ -379,35 +388,45 @@ class MenuSetting {
             changed()
         }
 
-    /** 触摸点击判定的最短按压时长（ms），用于过滤过短误触 */
+    /** 触摸点击判定的最短按压时长（ms），用于过滤过短误触；不得大于最长按压时长 */
     var touchClickMinMs: Int = DEFAULT_TOUCH_CLICK_MIN_MS
         set(value) {
-            if (field == value) return
-            field = value
+            val duration = value.coerceIn(TOUCH_CLICK_MIN_MS_RANGE)
+            if (field == duration) return
+            field = duration
+            if (touchClickMaxMs < duration) {
+                touchClickMaxMs = duration
+            }
             changed()
         }
 
-    /** 触摸点击判定的最长按压时长（ms），超过即视为按住而非点击 */
+    /** 触摸点击判定的最长按压时长（ms），超过即视为按住而非点击；不得小于最短按压时长 */
     var touchClickMaxMs: Int = DEFAULT_TOUCH_CLICK_MAX_MS
         set(value) {
-            if (field == value) return
-            field = value
+            val duration = value.coerceIn(TOUCH_CLICK_MAX_MS_RANGE)
+            if (field == duration) return
+            field = duration
+            if (touchClickMinMs > duration) {
+                touchClickMinMs = duration
+            }
             changed()
         }
 
     /** 触摸点击判定的水平位移容差（dp） */
     var touchClickToleranceXDp: Int = DEFAULT_TOUCH_CLICK_TOLERANCE_X_DP
         set(value) {
-            if (field == value) return
-            field = value
+            val tolerance = value.coerceIn(TOUCH_CLICK_TOLERANCE_DP_RANGE)
+            if (field == tolerance) return
+            field = tolerance
             changed()
         }
 
     /** 触摸点击判定的垂直位移容差（dp） */
     var touchClickToleranceYDp: Int = DEFAULT_TOUCH_CLICK_TOLERANCE_Y_DP
         set(value) {
-            if (field == value) return
-            field = value
+            val tolerance = value.coerceIn(TOUCH_CLICK_TOLERANCE_DP_RANGE)
+            if (field == tolerance) return
+            field = tolerance
             changed()
         }
 

@@ -1600,10 +1600,18 @@ public class GameMenu implements MenuCallback, FCLBridgeCallback {
                 menuSetting.setGyroscopeSensitivityY(progress / 10);
                 break;
             case TOUCH_CLICK_MIN_MS:
+                int oldTouchClickMaxMs = menuSetting.getTouchClickMaxMs();
                 menuSetting.setTouchClickMinMs(progress);
+                if (menuSetting.getTouchClickMaxMs() != oldTouchClickMaxMs && rightMenuAdapter != null) {
+                    rightMenuAdapter.refreshSeekBar(RightMenuTag.TOUCH_CLICK_MAX_MS);
+                }
                 break;
             case TOUCH_CLICK_MAX_MS:
+                int oldTouchClickMinMs = menuSetting.getTouchClickMinMs();
                 menuSetting.setTouchClickMaxMs(progress);
+                if (menuSetting.getTouchClickMinMs() != oldTouchClickMinMs && rightMenuAdapter != null) {
+                    rightMenuAdapter.refreshSeekBar(RightMenuTag.TOUCH_CLICK_MIN_MS);
+                }
                 break;
             case TOUCH_CLICK_TOLERANCE_X:
                 menuSetting.setTouchClickToleranceXDp(progress);

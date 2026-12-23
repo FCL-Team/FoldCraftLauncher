@@ -148,6 +148,14 @@ class RightMenuAdapter(
         notifyDataSetChanged()
     }
 
+    /** 重新绑定指定滑块行，用于联动修改其它设置后同步显示 */
+    fun refreshSeekBar(tag: RightMenuTag) {
+        val position = rows.indexOfFirst { it is Row.SeekBarRow && it.tag == tag }
+        if (position >= 0) {
+            notifyItemChanged(position)
+        }
+    }
+
     private fun buildRows(): List<Row> {
         // 编辑模式：右菜单整体替换为控件组管理面板（显示/隐藏、层级排序、切换编辑组）
         if (gameMenu.isEditMode) {
@@ -254,19 +262,27 @@ class RightMenuAdapter(
                 "%"
             ),
             Row.SeekBarRow(
-                R.string.menu_settings_touch_click_min_duration, 200, 0,
+                R.string.menu_settings_touch_click_min_duration,
+                MenuSetting.TOUCH_CLICK_MIN_MS_RANGE.last,
+                MenuSetting.TOUCH_CLICK_MIN_MS_RANGE.first,
                 { menuSetting.touchClickMinMs }, RightMenuTag.TOUCH_CLICK_MIN_MS, "ms"
             ),
             Row.SeekBarRow(
-                R.string.menu_settings_touch_click_max_duration, 350, 30,
+                R.string.menu_settings_touch_click_max_duration,
+                MenuSetting.TOUCH_CLICK_MAX_MS_RANGE.last,
+                MenuSetting.TOUCH_CLICK_MAX_MS_RANGE.first,
                 { menuSetting.touchClickMaxMs }, RightMenuTag.TOUCH_CLICK_MAX_MS, "ms"
             ),
             Row.SeekBarRow(
-                R.string.menu_settings_touch_click_tolerance_x, 30, 0,
+                R.string.menu_settings_touch_click_tolerance_x,
+                MenuSetting.TOUCH_CLICK_TOLERANCE_DP_RANGE.last,
+                MenuSetting.TOUCH_CLICK_TOLERANCE_DP_RANGE.first,
                 { menuSetting.touchClickToleranceXDp }, RightMenuTag.TOUCH_CLICK_TOLERANCE_X, "dp"
             ),
             Row.SeekBarRow(
-                R.string.menu_settings_touch_click_tolerance_y, 30, 0,
+                R.string.menu_settings_touch_click_tolerance_y,
+                MenuSetting.TOUCH_CLICK_TOLERANCE_DP_RANGE.last,
+                MenuSetting.TOUCH_CLICK_TOLERANCE_DP_RANGE.first,
                 { menuSetting.touchClickToleranceYDp }, RightMenuTag.TOUCH_CLICK_TOLERANCE_Y, "dp"
             ),
             Row.ButtonRow(
