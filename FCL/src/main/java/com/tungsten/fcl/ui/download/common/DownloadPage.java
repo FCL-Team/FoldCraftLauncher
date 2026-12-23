@@ -612,6 +612,7 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
                         if (!active) {
                             return;
                         }
+                        setLoading(false);
                         setFailed();
                         this.pageOffset.set(startState.pageOffset);
                         pageCount.set(-1);
@@ -821,6 +822,7 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
     private void restoreResult() {
         if (searchState.failed) {
             // 恢复失败态：显示重试入口而不自动重搜（重试沿用上次搜索条件）
+            setLoading(false);
             setFailed();
             retrySearch = () -> search(searchState.userGameVersion, searchState.category, searchState.pageOffset, searchState.searchFilter, searchState.sortType);
             return;
