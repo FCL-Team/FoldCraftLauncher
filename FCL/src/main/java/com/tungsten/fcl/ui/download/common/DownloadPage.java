@@ -123,7 +123,8 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
     private final StringProperty gameVersion = new SimpleStringProperty(this, "gameVersion", "");
     private final ObjectProperty<Object> category = new SimpleObjectProperty<>(this, "category", null);
     private final ObjectProperty<RemoteModRepository.SortType> sortType = new SimpleObjectProperty<>(this, "sortType", RemoteModRepository.SortType.POPULARITY);
-    private TaskExecutor executor;
+    /** 各模式当前在途搜索任务（按页面 id 存放，切换模式不打断其他模式的请求） */
+    private final Map<Integer, TaskExecutor> searchExecutors = new HashMap<>();
     private Runnable retrySearch;
     private RemoteModListAdapter adapter;
 
@@ -179,7 +180,7 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
 
     /** 当前在途搜索任务；新创建的实例恒为 null，供回归测试区分"等待在途"与"重新发起搜索" */
     public TaskExecutor getExecutor() {
-        return executor;
+        return searchExecutors.get(pageId);
     }
 
     /**
@@ -288,14 +289,20 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
             // 本地化模式：分类走统一静态表（CurseForge/Modrinth id 成对），无需联网加载
             setupUnifiedCategories();
         }
-        // 恢复搜索状态：失败恢复失败态、有结果直接恢复、在途等回调、否则重搜
-        if (searchState.failed || searchState.result != null) {
+        // 恢复搜索状态：失败恢复失败态、在途等回调、有结果直接恢复、否则重搜
+        if (searchState.failed) {
             restoreResult();
-        } else if (searchState.loading && executor != null && !executor.isCancelled()) {
-            // 搜索仍在进行且在途回调属于本页实例（同实例切走再切回）：显示进度，回调落地后自动渲染。
-            // executor 为空说明本页是销毁后重建的实例，在途回调落在旧实例上、只会写回 ViewModel 字段
-            // 而不会驱动本页，等待会永久 loading（控件全禁用）——那种情况落到下面重搜
-            setLoading(true);
+        } else if (searchState.loading) {
+            TaskExecutor running = searchExecutors.get(pageId);
+            if (running != null && !running.isCancelled()) {
+                // 搜索仍在进行且属于本页实例：显示进度，回调落地后自动渲染
+                setLoading(true);
+            } else {
+                // 在途回调属于已销毁的旧页面实例，只会写回 ViewModel 字段而不会驱动本页，重新发起搜索
+                search(searchState.userGameVersion, searchState.category, searchState.pageOffset, searchState.searchFilter, searchState.sortType);
+            }
+        } else if (searchState.result != null) {
+            restoreResult();
         } else {
             search(searchState.userGameVersion, searchState.category, searchState.pageOffset, searchState.searchFilter, searchState.sortType);
         }
@@ -502,90 +509,117 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
     public void search(String userGameVersion, Object category, int pageOffset, String searchFilter, RemoteModRepository.SortType sort) {
         retrySearch = null;
         setLoading(true);
-        if (executor != null && !executor.isCancelled()) {
-            executor.cancel();
-        }
-        // 保存搜索条件与状态机相位，模式切换后据此恢复
-        searchState.userGameVersion = userGameVersion;
-        searchState.category = category;
-        searchState.pageOffset = pageOffset;
-        searchState.searchFilter = searchFilter;
-        searchState.sortType = sort;
-        searchState.source = downloadSource.get();
-        searchState.loading = true;
-        searchState.failed = false;
         int searchPageId = pageId;
         // 回调落地前可能已 switchType 换模式（searchState 字段指向别的模式），过期路径的相位回写必须用发起时捕获的状态
         DownloadSearchViewModel.State startState = searchState;
-        executor = Task.supplyAsync(() -> {
+        // 保存搜索条件与状态机相位，模式切换后据此恢复
+        startState.userGameVersion = userGameVersion;
+        startState.category = category;
+        startState.pageOffset = pageOffset;
+        startState.searchFilter = searchFilter;
+        startState.sortType = sort;
+        startState.source = downloadSource.get();
+        startState.loading = true;
+        startState.failed = false;
+        int requestId = ++startState.searchRequestId;
+        // 只取消本模式上一次请求，切换模式不打断其他模式的在途搜索
+        TaskExecutor previous = searchExecutors.get(searchPageId);
+        if (previous != null && !previous.isCancelled()) {
+            previous.cancel();
+        }
+        // 以下参数取自发起时的快照，避免切模式后后台线程读到被改写的页面字段
+        boolean aggregate = isAggregate();
+        boolean modrinthSource = isModrinthSourceSelected();
+        LocalizedRepository curseRepository = aggregateCurseRepository;
+        LocalizedRepository modrinthRepository = aggregateModrinthRepository;
+        RemoteModRepository singleSourceRepository = searchPageId == PAGE_ID_DOWNLOAD_WORLD
+                ? repository
+                : modrinthSource ? modrinthRepository : curseRepository;
+        RemoteModRepository.Category singleSourceCategory = toSingleSourceCategory(category, modrinthSource);
+        ModLoaderType modLoader = searchPageId == PAGE_ID_DOWNLOAD_MOD ? selectedModLoader : null;
+
+        TaskExecutor taskExecutor = Task.supplyAsync(() -> {
                     SearchOutcome outcome;
-                    if (isAggregate()) {
-                        outcome = searchAggregated(userGameVersion, category instanceof DownloadCategory dc ? dc : null, pageOffset, searchFilter, sort);
+                    if (aggregate) {
+                        outcome = searchAggregated(curseRepository, modrinthRepository, userGameVersion, category instanceof DownloadCategory dc ? dc : null, pageOffset, searchFilter, sort);
                     } else {
-                        RemoteModRepository.SearchResult result = repository.search(downloadProvider, userGameVersion, toSingleSourceCategory(category), pageOffset, SEARCH_PAGE_SIZE, searchFilter, sort, RemoteModRepository.SortOrder.DESC);
+                        RemoteModRepository.SearchResult result = singleSourceRepository.search(downloadProvider, userGameVersion, singleSourceCategory, pageOffset, SEARCH_PAGE_SIZE, searchFilter, sort, RemoteModRepository.SortOrder.DESC);
                         outcome = new SearchOutcome((ArrayList<RemoteMod>) result.getResults().collect(Collectors.toList()), result.getTotalPages(), null);
                     }
                     ArrayList<RemoteMod> list = outcome.mods();
-                    if (pageId == PAGE_ID_DOWNLOAD_MOD && selectedModLoader != null) {
+                    if (modLoader != null) {
                         list = (ArrayList<RemoteMod>) list.parallelStream().filter(mod -> {
                             try {
-                                return mod.getData().loadVersions(repositoryFor(mod)).flatMap(v -> v.loaders().stream()).collect(Collectors.toCollection(ArrayList::new)).contains(selectedModLoader);
+                                RemoteModRepository modRepository = mod.getData() instanceof CurseAddon ? curseRepository : modrinthRepository;
+                                return mod.getData().loadVersions(modRepository).flatMap(v -> v.loaders().stream()).collect(Collectors.toCollection(ArrayList::new)).contains(modLoader);
                             } catch (Throwable ignore) {
                             }
                             return true;
                         }).collect(Collectors.toList());
                     }
-                    pageCount.set(outcome.totalPages());
                     return outcome.withMods(list);
                 })
                 .whenComplete(Schedulers.androidUIThread(), (outcome, exception) -> {
-                    // 模式已切换时跳过过期回调，避免旧模式结果覆盖当前页面；
-                    // 相位复位到发起模式，否则该模式的 loading 永久滞留（切回时无法据此等待/重搜）
-                    if (searchPageId != pageId) {
-                        startState.loading = false;
+                    // 已发起更新的搜索（或重建页面后重新搜索）：过期回调既不能写回状态，也不能改当前界面
+                    if (startState.searchRequestId != requestId) {
                         return;
                     }
+                    searchExecutors.remove(searchPageId);
+                    startState.loading = false;
                     if (exception instanceof CancellationException) {
-                        // 任务被取消（重新搜索/切换模式发起了新任务）：不改变界面状态
                         return;
                     }
-                    searchState.loading = false;
+                    boolean active = searchPageId == pageId;
                     // 宿主 Activity 已销毁（切换缩放/语言重建后在途回调落地）：旧页面视图不可再驱动，
                     // 仅保存结果供重建后的页面恢复
                     if (getActivity().isDestroyed() || getActivity().isFinishing()) {
                         if (exception == null) {
-                            searchState.result = outcome.mods();
-                            searchState.pageCount = pageCount.get();
+                            startState.failed = false;
+                            startState.result = outcome.mods();
+                            startState.pageCount = outcome.totalPages();
                         } else {
-                            searchState.failed = true;
-                            searchState.result = null;
-                            searchState.pageCount = -1;
+                            startState.failed = true;
+                            startState.result = null;
+                            startState.pageCount = -1;
                         }
+                        startState.adapter = null;
                         return;
                     }
-                    setLoading(false);
                     if (exception == null) {
-                        // 保存搜索结果与 adapter，切回该模式时直接恢复显示
-                        searchState.failed = false;
-                        searchState.result = outcome.mods();
-                        searchState.pageCount = pageCount.get();
+                        // 无论当前是否停留在该模式都保存结果，切回时直接恢复显示
+                        startState.failed = false;
+                        startState.result = outcome.mods();
+                        startState.pageCount = outcome.totalPages();
+                        startState.adapter = null;
+                        if (!active) {
+                            return;
+                        }
+                        setLoading(false);
+                        this.pageOffset.set(startState.pageOffset);
+                        pageCount.set(outcome.totalPages());
                         adapter = createAdapter(outcome.mods());
-                        searchState.adapter = adapter;
+                        startState.adapter = adapter;
                         recyclerView.setLayoutManager(new LinearLayoutManager(getContext()));
                         recyclerView.setAdapter(adapter);
                         if (outcome.partialWarning() != null) {
                             Toast.makeText(getContext(), outcome.partialWarning(), Toast.LENGTH_LONG).show();
                         }
                     } else {
+                        startState.failed = true;
+                        startState.result = null;
+                        startState.pageCount = -1;
+                        startState.adapter = null;
+                        if (!active) {
+                            return;
+                        }
+                        setLoading(false);
                         setFailed();
-                        searchState.failed = true;
+                        this.pageOffset.set(startState.pageOffset);
                         pageCount.set(-1);
-                        searchState.result = null;
-                        searchState.pageCount = -1;
-                        searchState.adapter = null;
                         retrySearch = () -> search(userGameVersion, category, pageOffset, searchFilter, sort);
                     }
                 }).executor(true);
+        searchExecutors.put(searchPageId, taskExecutor);
     }
 
     /**
@@ -595,16 +629,16 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
      * 单源失败不阻断另一源（降级为单源结果并提示），双源均失败时抛出异常。
      * 参考 ResourceSearcher（https://github.com/Meloong-Git/PCL/blob/main/Plain%20Craft%20Launcher%202/Modules/Resource/ResourceSearcher.vb）
      */
-    private SearchOutcome searchAggregated(String userGameVersion, @Nullable DownloadCategory category, int pageOffset, String searchFilter, RemoteModRepository.SortType sort) throws IOException {
+    private SearchOutcome searchAggregated(LocalizedRepository curseRepository, LocalizedRepository modrinthRepository, String userGameVersion, @Nullable DownloadCategory category, int pageOffset, String searchFilter, RemoteModRepository.SortType sort) throws IOException {
         // 「全部」或未选分类时两源都搜；单侧分类只搜拥有它的源
         CompletableFuture<RemoteModRepository.SearchResult> curseFuture = category == null || category.isAll() || category.getCfId() != null
                 ? CompletableFuture.supplyAsync(
-                        () -> searchUnchecked(aggregateCurseRepository, downloadProvider, userGameVersion, toCurseCategory(category), pageOffset, searchFilter, sort),
+                        () -> searchUnchecked(curseRepository, downloadProvider, userGameVersion, toCurseCategory(category), pageOffset, searchFilter, sort),
                         Schedulers.io())
                 : null;
         CompletableFuture<RemoteModRepository.SearchResult> modrinthFuture = category == null || category.isAll() || category.getMrId() != null
                 ? CompletableFuture.supplyAsync(
-                        () -> searchUnchecked(aggregateModrinthRepository, downloadProvider, userGameVersion, toModrinthCategory(category), pageOffset, searchFilter, sort),
+                        () -> searchUnchecked(modrinthRepository, downloadProvider, userGameVersion, toModrinthCategory(category), pageOffset, searchFilter, sort),
                         Schedulers.io())
                 : null;
 
@@ -658,11 +692,11 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
     }
 
     /** 单源检索的分类参数：世界模式为原生分类直传，本地化模式按当前下载源取统一条目的对应平台 id */
-    private RemoteModRepository.Category toSingleSourceCategory(Object entry) {
+    private static RemoteModRepository.Category toSingleSourceCategory(Object entry, boolean modrinth) {
         if (entry instanceof RemoteModRepository.Category nativeCategory) {
             return nativeCategory;
         }
-        return isModrinthSourceSelected() ? toModrinthCategory(entry) : toCurseCategory(entry);
+        return modrinth ? toModrinthCategory(entry) : toCurseCategory(entry);
     }
 
     /** 统一分类条目转 CurseForge 检索分类（无对应分类返回 null；检索时读取 self 的 id） */
@@ -788,6 +822,7 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
     private void restoreResult() {
         if (searchState.failed) {
             // 恢复失败态：显示重试入口而不自动重搜（重试沿用上次搜索条件）
+            setLoading(false);
             setFailed();
             retrySearch = () -> search(searchState.userGameVersion, searchState.category, searchState.pageOffset, searchState.searchFilter, searchState.sortType);
             return;
