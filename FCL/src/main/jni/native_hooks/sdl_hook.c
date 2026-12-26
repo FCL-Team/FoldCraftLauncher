@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "environ/environ.h"
+#include "ctxbridges/renderer_config.h"
 #include "utils.h"
 #include "native_hooks.h"
 
@@ -223,12 +224,10 @@ static bool isMobileGluesEgl(void) {
 
 // GLES 兼容仅用于移动 ES 渲染器；桌面 GL、OSMesa 与 VirGL 保持原始请求
 static bool sdlGlesCompatEnabled(void) {
-    const char *renderer = getenv("POJAV_RENDERER");
-    if (renderer == NULL) return isMobileGluesEgl();
-    if (strstr(renderer, "desktopgl") != NULL) return false;
-    if (strncmp(renderer, "gallium_", 8) == 0) return false;
-    if (strcmp(renderer, "custom_gallium") == 0 || strcmp(renderer, "vulkan_zink") == 0) return false;
-    if (strncmp(renderer, "opengles", 8) == 0) return true;
+    if (!pojav_environ->renderer_configured && pojavConfigureRenderer() != 0)
+        return isMobileGluesEgl();
+    if (pojav_environ->mesa || pojav_environ->osmesa || pojav_environ->desktop_gl) return false;
+    if (pojav_environ->gles) return true;
     return isMobileGluesEgl();
 }
 

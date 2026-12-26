@@ -144,6 +144,8 @@ add_library(
     ctxbridges/osm_bridge.c
     ctxbridges/egl_loader.c
     ctxbridges/osmesa_loader.c
+    ctxbridges/virgl_bridge.c
+    ctxbridges/virgl_egl_bridge.c
     ctxbridges/swap_interval_no_egl.c
     environ/environ.c
     input_bridge_v3.c

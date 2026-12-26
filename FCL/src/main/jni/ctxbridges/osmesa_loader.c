@@ -28,7 +28,7 @@ bool dlsym_OSMesa() {
     // 主 APK 目录（旧内置布局）时才能被类加载器命名空间解析到
     char *lib_name = getenv("LIB_MESA_NAME");
     if (lib_name == NULL || *lib_name == '\0') {
-        lib_name = (pojav_environ->config_renderer == RENDERER_VIRGL)
+        lib_name = (pojav_environ->config_renderer == RENDERER_OSMESA_GALLIUM_VIRGL)
                    ? "libOSMesa_81.so" : "libOSMesa_8.so";
     }
     dl_handle = dlopen(lib_name, RTLD_LOCAL | RTLD_LAZY);

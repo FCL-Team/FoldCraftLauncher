@@ -864,7 +864,7 @@
     <string name="settings_fcl_renderer">Triển khai OpenGL (Trình kết xuất)</string>
     <string name="settings_fcl_renderer_gl4es" translatable="false">Holy GL4ES (OpenGL 2.1, 1.21.5-)</string>
     <string name="settings_fcl_renderer_vgpu">VGPU (OpenGL 2.1+)</string>
-    <string name="settings_fcl_renderer_zink" translatable="false">Kopper Zink (OpenGL 4.6)</string>
+    <string name="settings_fcl_renderer_zink" translatable="false">Mesa 26.3.2 Zink (EGL, OpenGL 4.6)</string>
     <string name="settings_fcl_renderer_nggl4es">Krypton Wrapper (OpenGL 3.1+)</string>
     <string name="settings_fcl_driver">Trình điều khiển Vulkan</string>
     <string name="settings_download_netdisk">Netdisk (Được đề xuất cho người dùng ở Trung Quốc)</string>
