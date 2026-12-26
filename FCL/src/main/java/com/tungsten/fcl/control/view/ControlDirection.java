@@ -634,11 +634,19 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                         startClick = x >= p1 && x <= p1 + size && y >= p1 && y <= p1 + size;
                         break;
                     case MotionEvent.ACTION_MOVE:
+                        if (startClick
+                                && (Math.abs(event.getX() - downX)
+                                > TouchClickDetector.toleranceXPx(menu.getMenuSetting(), getContext())
+                                || Math.abs(event.getY() - downY)
+                                > TouchClickDetector.toleranceYPx(menu.getMenuSetting(), getContext()))) {
+                            startClick = false;
+                        }
                         handleButtonEvent((int) event.getX(), (int) event.getY());
                         break;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        if (startClick && TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
+                        if (event.getActionMasked() == MotionEvent.ACTION_UP
+                                && startClick && TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
                                 System.currentTimeMillis() - downTime,
                                 event.getX() - downX, event.getY() - downY)) {
                             startClick = false;
@@ -699,13 +707,15 @@ public class ControlDirection extends RelativeLayout implements CustomView {
                                 > TouchClickDetector.toleranceXPx(menu.getMenuSetting(), getContext())
                                 || Math.abs(event.getRawY() - gestureDownY)
                                 > TouchClickDetector.toleranceYPx(menu.getMenuSetting(), getContext())) {
+                            startClick = false;
                             handleRockerEvent((int) event.getX(), (int) event.getY());
                         }
                         break;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         startRecord = false;
-                        if (startClick && TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
+                        if (event.getActionMasked() == MotionEvent.ACTION_UP
+                                && startClick && TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
                                 System.currentTimeMillis() - downTime,
                                 event.getRawX() - gestureDownX, event.getRawY() - gestureDownY)) {
                             startClick = false;

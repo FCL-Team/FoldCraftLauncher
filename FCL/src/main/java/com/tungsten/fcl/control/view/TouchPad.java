@@ -66,6 +66,7 @@ public class TouchPad extends View {
     // 捕获态手势起点：MOVE 中 downX/downY 会随逐帧增量推进，点击判定与长按阈值须用按下位置的总位移
     private float gestureDownX;
     private float gestureDownY;
+    private boolean clickMovedOut;
     private long downTime;
     private float initialX;
     private float initialY;
@@ -181,6 +182,14 @@ public class TouchPad extends View {
             gameMenu.getTouchController().handleTouchEvent(event);
         }
         // 手势起点与取消时对齐模式快照；按住期间的切换由各拖动分支的 MOVE 检测重锚
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            downX = event.getX();
+            downY = event.getY();
+            gestureDownX = downX;
+            gestureDownY = downY;
+            clickMovedOut = false;
+            downTime = System.currentTimeMillis();
+        }
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN
                 || event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
             cursorMode = gameMenu.getCursorMode();
@@ -222,9 +231,6 @@ public class TouchPad extends View {
             } else {
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        downX = event.getX();
-                        downY = event.getY();
-                        downTime = System.currentTimeMillis();
                         initialX = gameMenu.getCursorX();
                         initialY = gameMenu.getCursorY();
                         break;
@@ -234,9 +240,15 @@ public class TouchPad extends View {
                             cursorMode = gameMenu.getCursorMode();
                             downX = event.getX();
                             downY = event.getY();
+                            gestureDownX = downX;
+                            gestureDownY = downY;
                             initialX = gameMenu.getCursorX();
                             initialY = gameMenu.getCursorY();
                             break;
+                        }
+                        if (Math.abs(event.getX() - gestureDownX) > TouchClickDetector.toleranceXPx(gameMenu.getMenuSetting(), getContext())
+                                || Math.abs(event.getY() - gestureDownY) > TouchClickDetector.toleranceYPx(gameMenu.getMenuSetting(), getContext())) {
+                            clickMovedOut = true;
                         }
                         float deltaX = (event.getX() - downX) * (float) gameMenu.getMenuSetting().getMouseSensitivityCursor();
                         float deltaY = (event.getY() - downY) * (float) gameMenu.getMenuSetting().getMouseSensitivityCursor();
@@ -247,9 +259,10 @@ public class TouchPad extends View {
                         break;
                     case MotionEvent.ACTION_CANCEL:
                     case MotionEvent.ACTION_UP:
-                        if (TouchClickDetector.isClick(gameMenu.getMenuSetting(), getContext(),
+                        if (event.getActionMasked() == MotionEvent.ACTION_UP && !clickMovedOut
+                                && TouchClickDetector.isClick(gameMenu.getMenuSetting(), getContext(),
                                 System.currentTimeMillis() - downTime,
-                                event.getX() - downX, event.getY() - downY)) {
+                                event.getX() - gestureDownX, event.getY() - gestureDownY)) {
                             gameMenu.getInput().sendKeyEvent(FCLInput.MOUSE_LEFT, true);
                             gameMenu.getInput().sendKeyEvent(FCLInput.MOUSE_LEFT, false);
                         }
@@ -273,11 +286,6 @@ public class TouchPad extends View {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     currentPointerID = event.getPointerId(0);
-                    downX = event.getX();
-                    downY = event.getY();
-                    gestureDownX = downX;
-                    gestureDownY = downY;
-                    downTime = System.currentTimeMillis();
                     acceleratedDistance = 0;
                     lastMoveTime = event.getEventTime();
                     handler.postDelayed(runnable, 400);
@@ -326,9 +334,11 @@ public class TouchPad extends View {
                     }
                     // 位移超过点击容差才撤掉长按计时，容差内的抖动仍可继续长按
                     if ((Math.abs(newDownX - gestureDownX) > TouchClickDetector.toleranceXPx(gameMenu.getMenuSetting(), getContext())
-                            || Math.abs(newDownY - gestureDownY) > TouchClickDetector.toleranceYPx(gameMenu.getMenuSetting(), getContext()))
-                            && System.currentTimeMillis() - downTime < 400) {
-                        handler.removeCallbacks(runnable);
+                            || Math.abs(newDownY - gestureDownY) > TouchClickDetector.toleranceYPx(gameMenu.getMenuSetting(), getContext()))) {
+                        clickMovedOut = true;
+                        if (System.currentTimeMillis() - downTime < 400) {
+                            handler.removeCallbacks(runnable);
+                        }
                     }
                     break;
                 case MotionEvent.ACTION_CANCEL:
@@ -340,7 +350,8 @@ public class TouchPad extends View {
                     shouldBeDown = false;
                     currentPointerID = -1;
                     // 捕获态 MOVE 会推进 downX/downY，点击判定的总位移取手势起点
-                    if (TouchClickDetector.isClick(gameMenu.getMenuSetting(), getContext(),
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP && !clickMovedOut
+                            && TouchClickDetector.isClick(gameMenu.getMenuSetting(), getContext(),
                             System.currentTimeMillis() - downTime,
                             event.getX() - gestureDownX, event.getY() - gestureDownY)) {
                         if (!gameMenu.getMenuSetting().isDisableGesture()) {

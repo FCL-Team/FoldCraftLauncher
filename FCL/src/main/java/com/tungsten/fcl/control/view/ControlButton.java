@@ -318,6 +318,10 @@ public class ControlButton extends AppCompatButton implements CustomView {
 
     private float downX;
     private float downY;
+    // 游戏模式点击判定的屏幕坐标起点：可移动按钮会跟随手指移动，本地坐标只能反映逐帧增量
+    private float gestureDownRawX;
+    private float gestureDownRawY;
+    private boolean clickMovedOut;
     private float initialX;
     private float initialY;
     // 指针跟随：上一 MOVE 事件触点位置，用于计算逐帧视角增量
@@ -475,8 +479,11 @@ public class ControlButton extends AppCompatButton implements CustomView {
                     setPressedStyle();
                     downX = event.getX();
                     downY = event.getY();
+                    gestureDownRawX = event.getRawX();
+                    gestureDownRawY = event.getRawY();
                     lastLookX = event.getX();
                     lastLookY = event.getY();
+                    clickMovedOut = false;
                     setInitialPosition();
                     positionX = getX();
                     positionY = getY();
@@ -501,10 +508,12 @@ public class ControlButton extends AppCompatButton implements CustomView {
                     // 位移超过点击容差即不再算点击，同时撤掉长按计时，避免出现既非点击也非长按的死区
                     float clickToleranceX = TouchClickDetector.toleranceXPx(menu.getMenuSetting(), getContext());
                     float clickToleranceY = TouchClickDetector.toleranceYPx(menu.getMenuSetting(), getContext());
-                    if ((Math.abs(event.getX() - downX) > clickToleranceX
-                            || Math.abs(event.getY() - downY) > clickToleranceY)
-                            && System.currentTimeMillis() - downTime < 400) {
-                        handler.removeCallbacks(runnable);
+                    if ((Math.abs(event.getRawX() - gestureDownRawX) > clickToleranceX
+                            || Math.abs(event.getRawY() - gestureDownRawY) > clickToleranceY)) {
+                        clickMovedOut = true;
+                        if (System.currentTimeMillis() - downTime < 400) {
+                            handler.removeCallbacks(runnable);
+                        }
                     }
                     break;
                 case MotionEvent.ACTION_UP:
@@ -535,9 +544,10 @@ public class ControlButton extends AppCompatButton implements CustomView {
                     if (longPress) {
                         handleUpAfterLongPressEvent();
                     }
-                    if (TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
+                    if (event.getActionMasked() == MotionEvent.ACTION_UP && !clickMovedOut
+                            && TouchClickDetector.isClick(menu.getMenuSetting(), getContext(),
                             System.currentTimeMillis() - downTime,
-                            event.getX() - downX, event.getY() - downY)) {
+                            event.getRawX() - gestureDownRawX, event.getRawY() - gestureDownRawY)) {
                         handleClickEvent(!clickEvent);
                         clickCount++;
                         if (clickCount == 1) {
