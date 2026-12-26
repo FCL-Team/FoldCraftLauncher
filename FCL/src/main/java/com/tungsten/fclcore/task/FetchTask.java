@@ -105,6 +105,22 @@ public abstract class FetchTask<T> extends Task<T> {
 
         int repeat = 0;
         download: for (URL url : urls) {
+            boolean useETag = checkETag;
+            if (useETag) {
+                try {
+                    Path cache = repository.getCachedRemoteFile(url, true);
+                    // 命中的条目即使无法读取，也不能再为它接受 304
+                    useETag = false;
+                    try {
+                        useCachedResult(cache);
+                        return;
+                    } catch (IOException e) {
+                        Logging.LOG.log(Level.WARNING, "Unable to use cached file " + url, e);
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+
             // 慢速节点切换次数按 URL 候选统计，同一候选的多次重试共享预算
             BMCLAPIRetryPolicy retryPolicy = new BMCLAPIRetryPolicy();
             for (int retryTime = 0; retryTime < retry; retryTime++) {
@@ -120,7 +136,7 @@ public abstract class FetchTask<T> extends Task<T> {
                     updateProgress(0);
 
                     URLConnection conn = NetworkUtils.createConnection(url);
-                    if (checkETag) repository.injectConnection(conn);
+                    if (useETag) repository.injectConnection(conn);
 
                     String bmclapiHash = null;
                     if (conn instanceof HttpURLConnection) {
@@ -130,7 +146,7 @@ public abstract class FetchTask<T> extends Task<T> {
                         conn = httpConnection;
                         int responseCode = httpConnection.getResponseCode();
 
-                        if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                        if (useETag && responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
                             // Handle cache
                             try {
                                 Path cache = repository.getCachedRemoteFile(conn);
@@ -139,6 +155,7 @@ public abstract class FetchTask<T> extends Task<T> {
                             } catch (IOException e) {
                                 Logging.LOG.log(Level.WARNING, "Unable to use cached file, redownload " + url, e);
                                 repository.removeRemoteEntry(conn);
+                                useETag = false;
                                 // Now we must reconnect the server since 304 may result in empty content,
                                 // if we want to redownload the file, we must reconnect the server without etag settings.
                                 retryTime--;
