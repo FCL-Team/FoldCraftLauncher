@@ -163,6 +163,20 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
         recyclerView.setAdapter(adapter);
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         Bindings.bindContent(adapter.listProperty(), itemsProperty);
+        // 页面从窗口分离时取消搜索的远端查询，重新附着后恢复
+        getContentView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                if (searchPredicate != null) {
+                    adapter.startSearchQueries(itemsProperty.get());
+                }
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                adapter.cancelSearchQueries();
+            }
+        });
 
         adapter.selectedItemsProperty().addListener((InvalidationListener) observable -> switchLayout(adapter.selectedItemsProperty().getSize() > 0));
 
@@ -665,6 +679,7 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
         String queryString = searchBar.getText().toString();
         if (StringUtils.isBlank(queryString)) {
             searchPredicate = null;
+            adapter.cancelSearchQueries();
             adapter.listProperty().setAll(itemsProperty.get());
         } else {
             Predicate<String> textPredicate;
@@ -684,10 +699,13 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
             // 任一名称命中即可：文件名、本地名称与版本、远端标题、本地化项目名
             Predicate<ModInfoObject> predicate = item -> item.getSearchableNames().stream().anyMatch(textPredicate);
             searchPredicate = predicate;
+            adapter.cancelSearchQueries();
             // 一次性 setAll 整体替换（replace change），避免 clear+setAll 两段通知
             // 触发逐条增删动画造成输入时列表反复闪烁刷新
             List<ModInfoObject> filtered = itemsProperty.get().stream().filter(predicate).collect(Collectors.toList());
             adapter.listProperty().setAll(filtered);
+            // 搜索结果只含当前已命中的条目；未解析条目仍需在后台获取远端标题，命中后由 onRemoteModLoaded 补入
+            adapter.startSearchQueries(itemsProperty.get());
         }
     }
 
@@ -913,13 +931,15 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
         }
 
         /**
-         * 返回参与搜索的名称：文件名、本地名称与版本、当前显示名、本地化项目名
+         * 返回参与搜索的名称：文件名、本地名称与版本、当前显示名、远端标题、本地化项目名
          */
         List<String> getSearchableNames() {
             List<String> names = new ArrayList<>();
             names.add(localModFile.getFileName());
             names.add(title);
             names.add(getDisplayName());
+            if (remoteMod != null)
+                names.add(remoteMod.getTitle());
             if (projectInfo != null) {
                 names.add(projectInfo.mainName());
                 names.add(projectInfo.subName());
