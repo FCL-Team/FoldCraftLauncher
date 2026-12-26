@@ -116,6 +116,11 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
     private boolean isSearching = false;
 
     /**
+     * 当前搜索条件；null 表示未输入搜索词，仅在 UI 线程访问
+     */
+    private Predicate<ModInfoObject> searchPredicate;
+
+    /**
      * 当前排序维度与方向（全局持久化）；DEFAULT 为加载顺序，其余维度加载时取消增量上屏。
      * 字段不能带初始化器：onCreate 在超类构造期间回调，声明处初始化会在其之后执行并覆盖赋值
      */
@@ -158,6 +163,20 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
         recyclerView.setAdapter(adapter);
         recyclerView.setLayoutManager(new LinearLayoutManager(context));
         Bindings.bindContent(adapter.listProperty(), itemsProperty);
+        // 页面从窗口分离时取消搜索的远端查询，重新附着后恢复
+        getContentView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                if (searchPredicate != null) {
+                    adapter.startSearchQueries(itemsProperty.get());
+                }
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                adapter.cancelSearchQueries();
+            }
+        });
 
         adapter.selectedItemsProperty().addListener((InvalidationListener) observable -> switchLayout(adapter.selectedItemsProperty().getSize() > 0));
 
@@ -645,6 +664,7 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
     private void cancelSearch() {
         if (isSearching) {
             isSearching = false;
+            searchPredicate = null;
             searchBar.setText("");
             Bindings.bindContent(adapter.listProperty(), itemsProperty);
         }
@@ -658,29 +678,58 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
 
         String queryString = searchBar.getText().toString();
         if (StringUtils.isBlank(queryString)) {
+            searchPredicate = null;
+            adapter.cancelSearchQueries();
             adapter.listProperty().setAll(itemsProperty.get());
         } else {
-            Predicate<String> predicate;
+            Predicate<String> textPredicate;
             if (queryString.startsWith("regex:")) {
                 try {
                     Pattern pattern = Pattern.compile(queryString.substring("regex:".length()));
-                    predicate = s -> pattern.matcher(s).find();
+                    textPredicate = s -> pattern.matcher(s).find();
                 } catch (Throwable e) {
                     LOG.log(Level.WARNING, "Illegal regular expression", e);
                     return;
                 }
             } else {
                 String lowerQueryString = queryString.toLowerCase(Locale.ROOT);
-                predicate = s -> s.toLowerCase(Locale.ROOT).contains(lowerQueryString);
+                textPredicate = s -> s.toLowerCase(Locale.ROOT).contains(lowerQueryString);
             }
 
+            // 任一名称命中即可：文件名、本地名称与版本、远端标题、本地化项目名
+            Predicate<ModInfoObject> predicate = item -> item.getSearchableNames().stream().anyMatch(textPredicate);
+            searchPredicate = predicate;
+            adapter.cancelSearchQueries();
             // 一次性 setAll 整体替换（replace change），避免 clear+setAll 两段通知
             // 触发逐条增删动画造成输入时列表反复闪烁刷新
-            List<ModInfoObject> filtered = itemsProperty.get().stream().filter(item ->
-                    predicate.test(item.getModInfo().getFileName()) || (item.getRemoteMod() != null && predicate.test(item.getRemoteMod().getTitle()))
-            ).collect(Collectors.toList());
+            List<ModInfoObject> filtered = itemsProperty.get().stream().filter(predicate).collect(Collectors.toList());
             adapter.listProperty().setAll(filtered);
+            // 搜索结果只含当前已命中的条目；未解析条目仍需在后台获取远端标题，命中后由 onRemoteModLoaded 补入
+            adapter.startSearchQueries(itemsProperty.get());
         }
+    }
+
+    /**
+     * 远端信息加载完成后调用：搜索中且该条目因新获取的远端标题命中时，按基础列表顺序增量插入搜索结果，
+     * 不整体刷新列表，避免打断其他可见条目的远端查询；仅在 UI 线程调用
+     */
+    public void onRemoteModLoaded(ModInfoObject modInfoObject) {
+        Predicate<ModInfoObject> predicate = searchPredicate;
+        if (!isSearching || predicate == null) return;
+        if (!predicate.test(modInfoObject) || adapter.listProperty().contains(modInfoObject)) return;
+
+        int baseIndex = itemsProperty.indexOf(modInfoObject);
+        if (baseIndex < 0) return;
+        // 插到基础列表中排在它前面、最近的已显示条目之后，保持与基础列表一致的顺序
+        int insertIndex = 0;
+        for (int i = baseIndex - 1; i >= 0; i--) {
+            int index = adapter.listProperty().indexOf(itemsProperty.get(i));
+            if (index >= 0) {
+                insertIndex = index + 1;
+                break;
+            }
+        }
+        adapter.listProperty().add(insertIndex, modInfoObject);
     }
 
     /**
@@ -848,6 +897,19 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
             return title;
         }
 
+        /**
+         * 返回当前显示的名称：远端信息加载前为本地名称与版本，加载后为远端标题（有中文主名时带中文前缀）
+         */
+        String getDisplayName() {
+            if (remoteMod == null) return title;
+            if (projectInfo != null) {
+                String name = projectInfo.mainName();
+                if (isNotBlank(name) && StringUtils.containsChinese(name))
+                    return "[" + name + "]" + remoteMod.getTitle();
+            }
+            return remoteMod.getTitle();
+        }
+
         String getSubtitle() {
             return message;
         }
@@ -866,6 +928,26 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
 
         public void setRemoteMod(RemoteMod remoteMod) {
             this.remoteMod = remoteMod;
+        }
+
+        /**
+         * 返回参与搜索的名称：文件名、本地名称与版本、当前显示名、远端标题、本地化项目名
+         */
+        List<String> getSearchableNames() {
+            List<String> names = new ArrayList<>();
+            names.add(localModFile.getFileName());
+            names.add(title);
+            names.add(getDisplayName());
+            if (remoteMod != null)
+                names.add(remoteMod.getTitle());
+            if (projectInfo != null) {
+                names.add(projectInfo.mainName());
+                names.add(projectInfo.subName());
+                names.add(projectInfo.abbrName());
+                names.add(projectInfo.displayName());
+            }
+            names.removeIf(StringUtils::isBlank);
+            return names;
         }
     }
 
