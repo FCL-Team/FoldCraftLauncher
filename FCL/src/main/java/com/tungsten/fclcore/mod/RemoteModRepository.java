@@ -98,6 +98,10 @@ public interface RemoteModRepository {
 
     Stream<RemoteMod.Version> getRemoteVersionsById(String id) throws IOException;
 
+    default Stream<RemoteMod.Version> getRemoteVersionsById(String id, String gameVersion) throws IOException {
+        return getRemoteVersionsById(id).filter(version -> version.gameVersions().contains(gameVersion));
+    }
+
     Stream<Category> getCategories() throws IOException;
 
     record Category(Object self, String id, List<Category> subcategories) {

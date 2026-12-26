@@ -18,6 +18,7 @@
 package com.tungsten.fclcore.mod.curse;
 
 import static com.tungsten.fclcore.util.Lang.mapOf;
+import static com.tungsten.fclcore.util.Lang.requireNonNullElse;
 import static com.tungsten.fclcore.util.Logging.LOG;
 import static com.tungsten.fclcore.util.Pair.pair;
 
@@ -26,11 +27,13 @@ import com.tungsten.fcl.FCLApp;
 import com.tungsten.fcl.R;
 import com.tungsten.fclcore.download.DownloadProvider;
 import com.tungsten.fclcore.mod.LocalModFile;
+import com.tungsten.fclcore.mod.ModLoaderType;
 import com.tungsten.fclcore.mod.RemoteMod;
 import com.tungsten.fclcore.mod.RemoteModCache;
 import com.tungsten.fclcore.mod.RemoteModRepository;
 import com.tungsten.fclcore.util.MurmurHash2;
 import com.tungsten.fclcore.util.Pair;
+import com.tungsten.fclcore.util.SimpleMultimap;
 import com.tungsten.fclcore.util.StringUtils;
 import com.tungsten.fclcore.util.gson.JsonUtils;
 import com.tungsten.fclcore.util.io.HttpRequest;
@@ -51,10 +54,16 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
+import java.util.logging.Level;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.Checksum;
 
@@ -64,6 +73,13 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
     private static final String apiKey = FCLApp.getAppContext().getString(R.string.curse_api_key);
 
     private static final int WORD_PERFECT_MATCH_WEIGHT = 5;
+    public static final int FINGERPRINT_BATCH_SIZE = 50;
+    private static final long IGNORED_FINGERPRINT = 811513880;
+    private static final long IGNORED_FINGERPRINT_UNKNOWN = 252446230;
+
+    private static boolean isIgnoredFingerprint(long hash) {
+        return hash == IGNORED_FINGERPRINT || hash == IGNORED_FINGERPRINT_UNKNOWN;
+    }
 
     private static <R extends HttpRequest> R withApiKey(R request) {
         if (request.getUrl().startsWith(PREFIX) && !apiKey.isEmpty()) {
@@ -281,26 +297,97 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
         long hash = calculateFingerprint(file);
         // Workaround for https://github.com/HMCL-dev/HMCL/issues/4597
         // 1.20.1 Forge GeckoLib（id=388172）与wonderland.jar real one（id=1634457）
-        if (hash == 811513880 || hash == 252446230) {
+        if (isIgnoredFingerprint(hash)) {
             return Optional.empty();
         }
 
-        LOG.info("Matching file " + file.getFileName() + " (fingerprint: " + hash + ") via " + PREFIX + "/v1/fingerprints/432");
-        // 指纹按文件内容寻址，命中结果与负结果（未命中）均永久缓存
-        CurseAddon.LatestFile match = RemoteModCache.getOrFetch("cf:fp:" + hash, RemoteModCache.TTL_PERMANENT,
-                CurseAddon.LatestFile.class, () -> {
-                    Response<FingerprintMatchesResult> response = withApiKey(HttpRequest.POST(PREFIX + "/v1/fingerprints/432"))
-                            .json(mapOf(pair("fingerprints", Collections.singletonList(hash))))
-                            .getJson(new TypeToken<Response<FingerprintMatchesResult>>() {
-                            }.getType());
+        // 指纹按文件内容寻址，命中结果与负结果均永久缓存
+        RemoteModCache.CachedValue<CurseAddon.LatestFile> cached = RemoteModCache.getCached("cf:fp:" + hash, CurseAddon.LatestFile.class);
+        if (cached != null) {
+            CurseAddon.LatestFile match = cached.getValue();
+            return match == null ? Optional.empty() : Optional.of(match.toVersion());
+        }
 
-                    if (response.data().exactMatches() == null || response.data().exactMatches().isEmpty()) {
-                        return null;
-                    }
-                    return response.data().exactMatches().get(0).file();
-                });
-
+        FingerprintMatchesResult result = matchFingerprintResponse(Collections.singletonList(hash));
+        CurseAddon.LatestFile match = result.exactMatches().stream()
+                .map(FingerprintMatch::file)
+                .filter(Objects::nonNull)
+                .filter(candidate -> candidate.fileFingerprint() == hash)
+                .findFirst().orElse(null);
+        boolean definiteMiss = result.exactFingerprints() != null && !result.exactFingerprints().contains(hash);
+        if (match != null || definiteMiss) {
+            RemoteModCache.putCached("cf:fp:" + hash, RemoteModCache.TTL_PERMANENT, match, CurseAddon.LatestFile.class);
+        }
         return match == null ? Optional.empty() : Optional.of(match.toVersion());
+    }
+
+    public static Map<Path, Optional<RemoteMod.Version>> getRemoteVersionsByLocalFiles(Collection<Path> files) {
+        return getRemoteVersionsByLocalFiles(files, () -> false);
+    }
+
+    public static Map<Path, Optional<RemoteMod.Version>> getRemoteVersionsByLocalFiles(
+            Collection<Path> files, BooleanSupplier cancelled) {
+        SimpleMultimap<Long, Path, List<Path>> filesByFingerprint = new SimpleMultimap<>(LinkedHashMap::new, ArrayList::new);
+        Map<Path, Optional<RemoteMod.Version>> versions = new HashMap<>();
+        for (Path file : new LinkedHashSet<>(files)) {
+            if (cancelled.getAsBoolean()) throw new CancellationException();
+            try {
+                long hash = calculateFingerprint(file);
+                // Workaround for https://github.com/HMCL-dev/HMCL/issues/4597
+                // 1.20.1 Forge GeckoLib（id=388172）与wonderland.jar real one（id=1634457）
+                if (isIgnoredFingerprint(hash)) {
+                    versions.put(file, Optional.empty());
+                    continue;
+                }
+                // 指纹按文件内容寻址，命中结果与负结果均永久缓存
+                RemoteModCache.CachedValue<CurseAddon.LatestFile> cached = RemoteModCache.getCached("cf:fp:" + hash, CurseAddon.LatestFile.class);
+                if (cached != null) {
+                    CurseAddon.LatestFile match = cached.getValue();
+                    versions.put(file, match == null ? Optional.empty() : Optional.of(match.toVersion()));
+                } else {
+                    filesByFingerprint.put(hash, file);
+                }
+            } catch (IOException ignored) {
+            }
+        }
+
+        List<Long> hashes = new ArrayList<>(filesByFingerprint.keys());
+        for (int start = 0; start < hashes.size(); start += FINGERPRINT_BATCH_SIZE) {
+            if (cancelled.getAsBoolean()) throw new CancellationException();
+            List<Long> batch = hashes.subList(start, Math.min(start + FINGERPRINT_BATCH_SIZE, hashes.size()));
+            try {
+                FingerprintMatchesResult result = matchFingerprintResponse(batch);
+                Map<Long, CurseAddon.LatestFile> matches = result.exactMatches().stream()
+                        .map(FingerprintMatch::file)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toMap(CurseAddon.LatestFile::fileFingerprint, file -> file, (first, second) -> first));
+                for (long hash : batch) {
+                    CurseAddon.LatestFile match = matches.get(hash);
+                    if (match != null || (result.exactFingerprints() != null && !result.exactFingerprints().contains(hash))) {
+                        Optional<RemoteMod.Version> version = Optional.ofNullable(match).map(CurseAddon.LatestFile::toVersion);
+                        for (Path file : filesByFingerprint.get(hash)) {
+                            versions.put(file, version);
+                        }
+                        RemoteModCache.putCached("cf:fp:" + hash, RemoteModCache.TTL_PERMANENT, match, CurseAddon.LatestFile.class);
+                    }
+                }
+            } catch (CancellationException e) {
+                throw e;
+            } catch (IOException | RuntimeException e) {
+                LOG.log(Level.WARNING, "Failed to match a batch of CurseForge fingerprints", e);
+            }
+        }
+
+        return Map.copyOf(versions);
+    }
+
+    private static FingerprintMatchesResult matchFingerprintResponse(Collection<Long> hashes) throws IOException {
+        LOG.info("Matching " + hashes.size() + " file(s) via " + PREFIX + "/v1/fingerprints/432");
+        Response<FingerprintMatchesResult> response = withApiKey(HttpRequest.POST(PREFIX + "/v1/fingerprints/432"))
+                .json(mapOf(pair("fingerprints", hashes)))
+                .getJson(new TypeToken<Response<FingerprintMatchesResult>>() {
+                }.getType());
+        return response.data();
     }
 
     /**
@@ -309,8 +396,7 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
     public static Map<Long, CurseAddon.LatestFile> matchFingerprints(Collection<Long> fingerprints) throws IOException {
         List<Long> hashes = new ArrayList<>();
         for (Long hash : fingerprints) {
-            // Workaround for https://github.com/HMCL-dev/HMCL/issues/4597
-            if (hash != 811513880 && hash != 252446230) {
+            if (!isIgnoredFingerprint(hash)) {
                 hashes.add(hash);
             }
         }
@@ -318,17 +404,10 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
             return Collections.emptyMap();
         }
 
-        Response<FingerprintMatchesResult> response = withApiKey(HttpRequest.POST(PREFIX + "/v1/fingerprints/432"))
-                .json(mapOf(pair("fingerprints", hashes)))
-                .getJson(new TypeToken<Response<FingerprintMatchesResult>>() {
-                }.getType());
-
         Map<Long, CurseAddon.LatestFile> result = new HashMap<>();
-        if (response.data().exactMatches() != null) {
-            for (FingerprintMatch match : response.data().exactMatches()) {
-                if (match.file() != null) {
-                    result.put(match.file().fileFingerprint(), match.file());
-                }
+        for (FingerprintMatch match : matchFingerprintResponse(hashes).exactMatches()) {
+            if (match.file() != null) {
+                result.put(match.file().fileFingerprint(), match.file());
             }
         }
         return result;
@@ -360,11 +439,36 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
 
     @Override
     public Stream<RemoteMod.Version> getRemoteVersionsById(String id) throws IOException {
-        List<CurseAddon.LatestFile> files = RemoteModCache.getOrFetch("cf:ver:" + id, RemoteModCache.TTL_VERSIONS,
+        return getRemoteVersions(id, mapOf(pair("pageSize", "10000")), "cf:ver:" + id);
+    }
+
+    @Override
+    public Stream<RemoteMod.Version> getRemoteVersionsById(String id, String gameVersion) throws IOException {
+        return getRemoteVersionsById(id, gameVersion, ModLoaderType.UNKNOWN);
+    }
+
+    public static Stream<RemoteMod.Version> getRemoteVersionsById(String id, String gameVersion, ModLoaderType loader) throws IOException {
+        int loaderId = switch (loader) {
+            case FORGE -> 1;
+            case LITE_LOADER -> 3;
+            case FABRIC -> 4;
+            case QUILT -> 5;
+            case NEO_FORGED -> 6;
+            default -> 0;
+        };
+        Map<String, String> query = mapOf(pair("pageSize", "10000"), pair("gameVersion", gameVersion));
+        if (loaderId != 0)
+            query.put("modLoaderType", Integer.toString(loaderId));
+        return getRemoteVersions(id, query, "cf:ver:" + id + ":" + gameVersion + ":" + loaderId)
+                .filter(version -> version.gameVersions().contains(gameVersion));
+    }
+
+    private static Stream<RemoteMod.Version> getRemoteVersions(String id, Map<String, String> query, String cacheKey) throws IOException {
+        List<CurseAddon.LatestFile> files = RemoteModCache.getOrFetch(cacheKey, RemoteModCache.TTL_VERSIONS,
                 JsonUtils.listTypeOf(CurseAddon.LatestFile.class).getType(),
                 () -> {
-                    Response<List<CurseAddon.LatestFile>> response = withApiKey(HttpRequest.GET(PREFIX + "/v1/mods/" + id + "/files",
-                            pair("pageSize", "10000")))
+                    String url = NetworkUtils.withQuery(PREFIX + "/v1/mods/" + id + "/files", query);
+                    Response<List<CurseAddon.LatestFile>> response = withApiKey(HttpRequest.GET(url))
                             .getJson(new TypeToken<Response<List<CurseAddon.LatestFile>>>() {
                             }.getType());
                     return response.data();
@@ -372,12 +476,19 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
         return files.stream().map(CurseAddon.LatestFile::toVersion);
     }
 
+    public record FileListQuery(String projectId, String gameVersion, ModLoaderType loader) {
+        public Stream<RemoteMod.Version> fetch() throws IOException {
+            return getRemoteVersionsById(projectId, gameVersion, loader);
+        }
+    }
+
     public List<CurseAddon.Category> getCategoriesImpl() throws IOException {
         // 分类几乎不变，长 TTL 缓存；缓存原始扁平列表
         return RemoteModCache.getOrFetch("cf:cat:" + section, RemoteModCache.TTL_CATEGORIES,
                 JsonUtils.listTypeOf(CurseAddon.Category.class).getType(),
                 () -> {
-                    Response<List<CurseAddon.Category>> response = withApiKey(HttpRequest.GET(PREFIX + "/v1/categories", pair("gameId", "432")))
+                    Response<List<CurseAddon.Category>> response = withApiKey(HttpRequest.GET(PREFIX + "/v1/categories",
+                            pair("gameId", "432"), pair("classId", Integer.toString(section))))
                             .getJson(new TypeToken<Response<List<CurseAddon.Category>>>() {
                             }.getType());
                     return response.data();
@@ -439,15 +550,16 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
     /**
      * @see <a href="https://docs.curseforge.com/#tocS_FingerprintsMatchesResult">Schema</a>
      */
-    private record FingerprintMatchesResult(boolean isCacheBuilt,
-                                            List<FingerprintMatch> exactMatches,
+    private record FingerprintMatchesResult(List<FingerprintMatch> exactMatches,
                                             List<Long> exactFingerprints) {
+        private FingerprintMatchesResult {
+            exactMatches = requireNonNullElse(exactMatches, List.of());
+        }
     }
 
     /**
      * @see <a href="https://docs.curseforge.com/#tocS_FingerprintMatch">Schema</a>
      */
-    private record FingerprintMatch(int id, CurseAddon.LatestFile file,
-                                    List<CurseAddon.LatestFile> latestFiles) {
+    private record FingerprintMatch(CurseAddon.LatestFile file) {
     }
 }

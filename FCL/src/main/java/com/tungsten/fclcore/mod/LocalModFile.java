@@ -19,7 +19,9 @@ package com.tungsten.fclcore.mod;
 
 import com.tungsten.fclcore.fakefx.beans.property.BooleanProperty;
 import com.tungsten.fclcore.fakefx.beans.property.SimpleBooleanProperty;
+import com.tungsten.fclcore.mod.curse.CurseForgeRemoteModRepository.FileListQuery;
 import com.tungsten.fclcore.util.Logging;
+import com.tungsten.fclcore.util.function.ExceptionalFunction;
 import com.tungsten.fclcore.util.io.FileUtils;
 
 import java.io.IOException;
@@ -28,6 +30,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.logging.Level;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public final class LocalModFile implements Comparable<LocalModFile> {
 
@@ -173,27 +176,35 @@ public final class LocalModFile implements Comparable<LocalModFile> {
         file = modManager.disableMod(file);
     }
 
-    public ModUpdate checkUpdates(String gameVersion, RemoteModRepository repository) throws IOException {
+    public ModUpdate checkUpdates(String gameVersion, RemoteMod.Type source,
+                                  Map<Path, Optional<RemoteMod.Version>> currentVersions,
+                                  ExceptionalFunction<FileListQuery, Stream<RemoteMod.Version>, IOException> curseForgeFiles) throws IOException {
+        RemoteModRepository repository = source.getRemoteModRepository();
         Optional<RemoteMod.Version> currentVersion = Optional.empty();
         try {
-            currentVersion = repository.getRemoteVersionByLocalFile(this, file);
+            currentVersion = currentVersions.containsKey(file)
+                    ? currentVersions.get(file)
+                    : repository.getRemoteVersionByLocalFile(this, file);
         } catch (Throwable e) {
             Logging.LOG.log(Level.SEVERE, e.toString());
         }
 
         if (currentVersion.isEmpty()) return null;
-        Optional<RemoteMod.Version> finalCurrentVersion = currentVersion;
+        RemoteMod.Version current = currentVersion.get();
+        Stream<RemoteMod.Version> versionStream = source == RemoteMod.Type.CURSEFORGE
+                ? curseForgeFiles.apply(new FileListQuery(current.modid(), gameVersion, getModLoaderType()))
+                : repository.getRemoteVersionsById(current.modid(), gameVersion);
         // 秒级精度比较：网络数据带毫秒/微秒，缓存序列化只保留到秒，精度不一致会让
         // 同一次发布内的伴生/重传文件首次检查被误判为有更新、二次检查又消失
-        List<RemoteMod.Version> remoteVersions = repository.getRemoteVersionsById(currentVersion.get().modid())
+        List<RemoteMod.Version> remoteVersions = versionStream
                 .filter(version -> version.gameVersions().contains(gameVersion))
                 .filter(version -> version.loaders().contains(getModLoaderType()))
                 .filter(version -> version.datePublished().truncatedTo(ChronoUnit.SECONDS)
-                        .compareTo(finalCurrentVersion.get().datePublished().truncatedTo(ChronoUnit.SECONDS)) > 0)
+                        .compareTo(current.datePublished().truncatedTo(ChronoUnit.SECONDS)) > 0)
                 .sorted(Comparator.comparing(RemoteMod.Version::datePublished).reversed())
                 .collect(Collectors.toList());
         if (remoteVersions.isEmpty()) return null;
-        return new ModUpdate(this, currentVersion.get(), remoteVersions);
+        return new ModUpdate(this, current, remoteVersions);
     }
 
     @Override
