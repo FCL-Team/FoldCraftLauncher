@@ -43,7 +43,8 @@ enum class RightMenuTag {
 
     // 手势
     DISABLE_GESTURE, GESTURE_MODE, DISABLE_LEFT_TOUCH, SLIDE_ACCELERATION, DISTANCE_ACCELERATION,
-    SIMULTANEOUS_VIEW_CONTROL,
+    SIMULTANEOUS_VIEW_CONTROL, TOUCH_CLICK_MIN_MS, TOUCH_CLICK_MAX_MS, TOUCH_CLICK_TOLERANCE_X,
+    TOUCH_CLICK_TOLERANCE_Y, TOUCH_CLICK_RESET,
 
     // 鼠标
     MOUSE_MODE, MOUSE_SENSITIVITY, MOUSE_CURSOR_SENSITIVITY, MOUSE_SIZE,
@@ -145,6 +146,14 @@ class RightMenuAdapter(
     fun rebuild() {
         rows = buildRows()
         notifyDataSetChanged()
+    }
+
+    /** 重新绑定指定滑块行，用于联动修改其它设置后同步显示 */
+    fun refreshSeekBar(tag: RightMenuTag) {
+        val position = rows.indexOfFirst { it is Row.SeekBarRow && it.tag == tag }
+        if (position >= 0) {
+            notifyItemChanged(position)
+        }
     }
 
     private fun buildRows(): List<Row> {
@@ -251,6 +260,34 @@ class RightMenuAdapter(
                 { menuSetting.itemBarHeight * 100 / screenHeight },
                 RightMenuTag.ITEM_BAR_HEIGHT,
                 "%"
+            ),
+            Row.SeekBarRow(
+                R.string.menu_settings_touch_click_min_duration,
+                MenuSetting.TOUCH_CLICK_MIN_MS_RANGE.last,
+                MenuSetting.TOUCH_CLICK_MIN_MS_RANGE.first,
+                { menuSetting.touchClickMinMs }, RightMenuTag.TOUCH_CLICK_MIN_MS, "ms"
+            ),
+            Row.SeekBarRow(
+                R.string.menu_settings_touch_click_max_duration,
+                MenuSetting.TOUCH_CLICK_MAX_MS_RANGE.last,
+                MenuSetting.TOUCH_CLICK_MAX_MS_RANGE.first,
+                { menuSetting.touchClickMaxMs }, RightMenuTag.TOUCH_CLICK_MAX_MS, "ms"
+            ),
+            Row.SeekBarRow(
+                R.string.menu_settings_touch_click_tolerance_x,
+                MenuSetting.TOUCH_CLICK_TOLERANCE_DP_RANGE.last,
+                MenuSetting.TOUCH_CLICK_TOLERANCE_DP_RANGE.first,
+                { menuSetting.touchClickToleranceXDp }, RightMenuTag.TOUCH_CLICK_TOLERANCE_X, "dp"
+            ),
+            Row.SeekBarRow(
+                R.string.menu_settings_touch_click_tolerance_y,
+                MenuSetting.TOUCH_CLICK_TOLERANCE_DP_RANGE.last,
+                MenuSetting.TOUCH_CLICK_TOLERANCE_DP_RANGE.first,
+                { menuSetting.touchClickToleranceYDp }, RightMenuTag.TOUCH_CLICK_TOLERANCE_Y, "dp"
+            ),
+            Row.ButtonRow(
+                R.string.menu_settings_touch_click_reset,
+                listOf(R.string.menu_settings_touch_click_reset_button to RightMenuTag.TOUCH_CLICK_RESET)
             )
         )
 
