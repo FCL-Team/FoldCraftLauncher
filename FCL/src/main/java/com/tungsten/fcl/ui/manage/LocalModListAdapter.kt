@@ -190,15 +190,20 @@ class LocalModListAdapter(
     }
 
     /**
-     * 远端信息加载完成后刷新当前已绑定的可见行
+     * 远端信息加载完成后刷新结果列表中的条目
      */
     private fun refreshBoundRemoteMod(modInfoObject: ModInfoObject) {
         val recyclerView = recyclerView ?: return
         val position = listProperty.indexOf(modInfoObject)
         if (position < 0) return
-        val holder = recyclerView.findViewHolderForAdapterPosition(position) ?: return
         val mod = modInfoObject.remoteMod ?: return
-        applyRemoteMod(ItemLocalModBinding.bind(holder.itemView), mod, modInfoObject)
+        val holder = recyclerView.findViewHolderForAdapterPosition(position)
+        if (holder != null) {
+            applyRemoteMod(ItemLocalModBinding.bind(holder.itemView), mod, modInfoObject)
+        } else {
+            // 条目可能位于 RecyclerView 的复用缓存中，需要通知一次以便重新绑定时刷新
+            notifyItemChanged(position)
+        }
     }
 
     private fun refreshVisibleQueries() {
