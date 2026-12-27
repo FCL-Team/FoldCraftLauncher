@@ -1,20 +1,20 @@
 [
   {
     "type": "release",
-    "versionCode": 1354,
-    "versionName": "1.3.5.4",
-    "date": "2026.12.22",
+    "versionCode": 1355,
+    "versionName": "1.3.5.5",
+    "date": "2026.12.27",
     "description": [
       {
         "lang": "en",
-        "text": "(Translated from Chinese by AI)\n1. Added built-in game version data for the 26.4 and 26.4.1 series\n2. Rewrote the in-game log window with RecyclerView, batching log updates on the UI thread to improve output performance (#2115)\n3. Fixed the home screen skin preview disappearing after screen lock or going to the background (#2058 #2096)\n4. Fixed the error state on download detail and mod info pages being overwritten by the loading state when a request fails (#2107)\n5. Fixed new entries at the top being invisible when the version list is scrolled to the top"
+        "text": "(Translated from Chinese by AI)\n1. Added mod list search matching file name, local name, current display name, remote title and localized project names, with matching entries inserted incrementally once remote info loads (#2121)\n2. Added forwarding of native fatal errors to the game log, including abort messages, assert locations and mapped libraries (#2099)\n3. Fixed pagination state and search results getting mixed up after switching download modes (#2122 #2124)\n4. Fixed a crash on some devices lacking the DEVICE_POWER permission when returning to the home screen\n5. Updated Indonesian translations"
       },
       {
         "lang": "zh_CN",
-        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.新增 26.4 与 26.4.1 系列内置游戏版本数据\n2.使用 RecyclerView 重写游戏内日志窗口，UI 线程批量刷新日志以优化输出性能 (#2115)\n3.修复首页皮肤预览在熄屏或切后台后消失的问题 (#2058 #2096)\n4.修复下载详情页与模组信息页请求失败时错误状态被加载状态覆盖的问题 (#2107)\n5.修复版本列表贴顶时顶部新增条目不可见的问题"
+        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.新增模组列表搜索支持按文件名、本地名称、显示名、远端标题与本地化项目名匹配，远端信息加载后增量补入命中的条目 (#2121)\n2.新增将 native 致命错误转发到游戏日志，输出 abort 消息、assert 位置与映射库信息 (#2099)\n3.修复下载页切换模式后分页状态与搜索结果错乱的问题 (#2122 #2124)\n4.修复部分缺少 DEVICE_POWER 权限的设备在返回桌面时崩溃的问题\n5.更新印尼语翻译"
       }
     ],
-    "netdiskUrl": "https://pan.quark.cn/s/47b6f9388cbb",
-    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.4/FCL-release-1.3.5.4-all.apk"
+    "netdiskUrl": "https://pan.quark.cn/s/caf6e2e53d36",
+    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.5/FCL-release-1.3.5.5-all.apk"
   }
 ]
