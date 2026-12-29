@@ -1021,10 +1021,7 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
         dialog.show();
     }
 
-    /**
-     * 目标实例实际安装的模组加载器集合（与收藏批量下载/推荐版本同一判定方式）；
-     * 版本不存在或解析失败时返回空集合，解析器退回按主文件自身标注选前置。
-     */
+    /** 目标实例的模组加载器集合；版本未知或解析失败时返回空集合。 */
     private static Set<ModLoaderType> targetLoaders(Profile profile, @Nullable String version) {
         try {
             if (version == null || !profile.getRepository().hasVersion(version))
@@ -1052,12 +1049,10 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
 
         Toast.makeText(context, context.getString(R.string.mods_dependency_resolving), Toast.LENGTH_SHORT).show();
 
-        // 前置按目标实例实际安装的加载器选文件（通用包会同时声明多个加载器的
-        // 前置，不能按主文件标注的全部加载器选，见 issue #2129），解析完一起入队；
         // 本体已安装时跳过本体，前置仍会安装
-        Set<ModLoaderType> targetLoaders = targetLoaders(profile, version);
+        String targetVersion = version;
         Task.supplyAsync(() -> ModDependenciesResolver.resolve(file, modsDirectory,
-                file.self().getType().getRemoteModRepository(), targetLoaders))
+                file.self().getType().getRemoteModRepository(), targetLoaders(profile, targetVersion)))
                 .whenComplete(Schedulers.androidUIThread(), (result, exception) -> {
                     if (exception != null || result == null)
                         return;
@@ -1138,10 +1133,11 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
         Path runDirectory = profile.getRepository().hasVersion(version) ? profile.getRepository().getRunDirectory(version).toPath() : profile.getRepository().getBaseDirectory().toPath();
         Path modsDirectory = runDirectory.resolve(subdirectoryName);
         ModManager modManager = profile.getRepository().getModManager(version);
-        Set<ModLoaderType> targetLoaders = targetLoaders(profile, version);
+        String targetVersion = version;
         Task<BatchDownloadPlan> resolveTask = new Task<BatchDownloadPlan>() {
             @Override
             public void execute() throws Exception {
+                Set<ModLoaderType> targetLoaders = targetLoaders(profile, targetVersion);
                 List<RemoteMod.Version> toSubmit = new ArrayList<>();
                 Set<String> queued = new HashSet<>();
                 int installedSkipped = 0;
