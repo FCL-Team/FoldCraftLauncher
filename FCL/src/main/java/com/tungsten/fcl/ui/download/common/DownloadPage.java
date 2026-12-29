@@ -31,6 +31,7 @@ import com.mio.download.DownloadManager;
 import com.mio.data.ModsChanged;
 import com.mio.util.AndroidUtilKt;
 import com.tungsten.fclcore.download.DownloadProvider;
+import com.tungsten.fclcore.download.LibraryAnalyzer;
 import com.tungsten.fclcore.fakefx.beans.InvalidationListener;
 import com.tungsten.fclcore.fakefx.beans.property.BooleanProperty;
 import com.tungsten.fclcore.fakefx.beans.property.IntegerProperty;
@@ -1020,6 +1021,20 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
         dialog.show();
     }
 
+    /** 目标实例的模组加载器集合；版本未知或解析失败时返回空集合。 */
+    private static Set<ModLoaderType> targetLoaders(Profile profile, @Nullable String version) {
+        try {
+            if (version == null || !profile.getRepository().hasVersion(version))
+                return Collections.emptySet();
+            return LibraryAnalyzer.analyze(
+                    profile.getRepository().getResolvedPreservingPatchesVersion(version), version)
+                    .getModLoaders();
+        } catch (RuntimeException e) {
+            Logging.LOG.log(Level.WARNING, "Failed to analyze mod loaders of version " + version, e);
+            return Collections.emptySet();
+        }
+    }
+
     /**
      * 一键下载：后台解析该模组的全部 REQUIRED 前置闭包（含传递依赖、防循环），
      * 解析完成后主模组与所有前置一起加入下载队列；
@@ -1034,10 +1049,10 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
 
         Toast.makeText(context, context.getString(R.string.mods_dependency_resolving), Toast.LENGTH_SHORT).show();
 
-        // 前置的兼容性以所选模组版本自身的 gameVersions / loaders 为准，解析完一起入队；
         // 本体已安装时跳过本体，前置仍会安装
+        String targetVersion = version;
         Task.supplyAsync(() -> ModDependenciesResolver.resolve(file, modsDirectory,
-                file.self().getType().getRemoteModRepository()))
+                file.self().getType().getRemoteModRepository(), targetLoaders(profile, targetVersion)))
                 .whenComplete(Schedulers.androidUIThread(), (result, exception) -> {
                     if (exception != null || result == null)
                         return;
@@ -1118,9 +1133,11 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
         Path runDirectory = profile.getRepository().hasVersion(version) ? profile.getRepository().getRunDirectory(version).toPath() : profile.getRepository().getBaseDirectory().toPath();
         Path modsDirectory = runDirectory.resolve(subdirectoryName);
         ModManager modManager = profile.getRepository().getModManager(version);
+        String targetVersion = version;
         Task<BatchDownloadPlan> resolveTask = new Task<BatchDownloadPlan>() {
             @Override
             public void execute() throws Exception {
+                Set<ModLoaderType> targetLoaders = targetLoaders(profile, targetVersion);
                 List<RemoteMod.Version> toSubmit = new ArrayList<>();
                 Set<String> queued = new HashSet<>();
                 int installedSkipped = 0;
@@ -1129,7 +1146,7 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
                 for (int index = 0; index < files.size(); index++) {
                     RemoteMod.Version file = files.get(index);
                     try {
-                        ModDependenciesResolver.Result result = ModDependenciesResolver.resolve(file, modsDirectory, file.self().getType().getRemoteModRepository());
+                        ModDependenciesResolver.Result result = ModDependenciesResolver.resolve(file, modsDirectory, file.self().getType().getRemoteModRepository(), targetLoaders);
                         if (!result.rootInstalled() && queued.add(file.file().filename())) {
                             toSubmit.add(file);
                         } else if (result.rootInstalled()) {

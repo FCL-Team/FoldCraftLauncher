@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
@@ -20,7 +21,7 @@ import java.util.stream.Collectors;
 
 /**
  * 模组前置依赖解析器：从某个远程版本出发，递归解析全部 REQUIRED 前置模组，
- * 为每个前置挑选兼容当前游戏版本的最新文件。
+ * 为每个前置挑选兼容目标实例加载器与当前游戏版本的最新文件。
  * BFS + 已访问集合防循环依赖；解析在后台线程执行，单个失败不影响其余。
  * 去重：先按文件名快速检测本地是否已有同一文件（零网络开销），再通过当前下载源的
  * 远程反查（CurseForge 文件指纹 / Modrinth SHA-1）做项目级检测，两者命中都跳过下载；
@@ -100,14 +101,17 @@ public final class ModDependenciesResolver {
 
     /**
      * 解析 root 版本的全部必需前置（含传递依赖）。
-     * 前置的兼容性以 root 自身的 gameVersions / loaders 元数据为准：
-     * 只有与 root 适用版本存在交集的前置文件才被选用（loader 存在精确匹配时优先）。
+     * 前置按目标实例的加载器与 root 的游戏版本选择；目标加载器未知时
+     * 退回 root 自身标注。仅为其他加载器提供文件的前置静默跳过，
+     * 无加载器标注的文件可作为备选。
      * 本体已安装时跳过本体下载，但仍会解析并安装其缺失的前置。
      *
-     * @param modsDirectory mods 目录，用于本地去重检测；repository 为当前下载源
+     * @param modsDirectory mods 目录，用于本地去重检测
+     * @param targetLoaders 目标实例的加载器集合；为空或 null 时退回 root 自身标注
      */
     public static Result resolve(RemoteMod.Version root, @Nullable Path modsDirectory,
-                                 @Nullable RemoteModRepository repository) {
+                                 @Nullable RemoteModRepository repository,
+                                 @Nullable Collection<ModLoaderType> targetLoaders) {
         List<ResolvedDependency> resolved = new ArrayList<>();
         List<String> failedTitles = new ArrayList<>();
         InstalledIndex installed = modsDirectory != null && repository != null
@@ -148,14 +152,20 @@ public final class ModDependenciesResolver {
 
             try {
                 RemoteMod mod = dependency.load();
-                RemoteMod.Version best = findLatestCompatible(dependency.getRemoteModRepository(), id,
-                        root.gameVersions(), root.loaders());
+                Selection selection = findLatestCompatible(dependency.getRemoteModRepository(), id,
+                        root.gameVersions(), effectiveLoaders(root, targetLoaders));
+                RemoteMod.Version best = selection.version();
                 if (best == null) {
-                    failedTitles.add(mod.getTitle());
+                    // 通用包为其他加载器声明的前置与目标实例无关，静默跳过不算失败
+                    if (selection.otherLoaderOnly()) {
+                        LOG.log(Level.FINE, "Skip dependency " + id + " only available for other mod loaders");
+                    } else {
+                        failedTitles.add(mod.getTitle());
+                    }
                     continue;
                 }
                 // 选定版本后再按文件名快速检测：本地已有同一文件则跳过（零网络开销）
-                if (installed.containsFilename(getFilename(best))) {
+                if (installed != null && installed.containsFilename(getFilename(best))) {
                     installedSkipped++;
                     continue;
                 }
@@ -175,30 +185,64 @@ public final class ModDependenciesResolver {
         return version.file() != null ? version.file().filename() : null;
     }
 
+    /** 选版结果：version 为空时，otherLoaderOnly 表示该前置只为其他加载器提供文件 */
+    private record Selection(@Nullable RemoteMod.Version version, boolean otherLoaderOnly) {
+    }
+
     /**
-     * 在仓库中挑选与 root 兼容的最新版本（发布日期最大者）：
-     * gameVersions 与 root 存在交集即兼容；loaders 能与 root 交集的前置候选优先
-     * （多数文件缺少 loader 标注，缺省时仍可入选）。过滤掉无法下载或无日期信息的条目。
+     * 生效的加载器集合：目标实例已知时为该实例可运行的加载器，否则为 root 标注。
      */
     @Nullable
-    private static RemoteMod.Version findLatestCompatible(RemoteModRepository repository, String modId,
-                                                          List<String> gameVersions, @Nullable List<ModLoaderType> loaders) throws IOException {
-        List<RemoteMod.Version> candidates = new ArrayList<>(repository.getRemoteVersionsById(modId)
+    private static List<ModLoaderType> effectiveLoaders(RemoteMod.Version root,
+                                                        @Nullable Collection<ModLoaderType> targetLoaders) {
+        if (targetLoaders == null || targetLoaders.isEmpty())
+            return root.loaders();
+        Set<ModLoaderType> acceptable = new HashSet<>(targetLoaders);
+        // Quilt 可运行 Fabric 模组，Cleanroom 可运行 Forge 模组
+        if (acceptable.contains(ModLoaderType.QUILT))
+            acceptable.add(ModLoaderType.FABRIC);
+        if (acceptable.contains(ModLoaderType.CLEANROOM))
+            acceptable.add(ModLoaderType.FORGE);
+        return new ArrayList<>(acceptable);
+    }
+
+    /**
+     * 挑选与给定游戏版本兼容且加载器匹配的最新版本。
+     * 无加载器标注的文件仅在没有精确匹配时作为备选；过滤掉无法下载或无日期信息的条目。
+     */
+    private static Selection findLatestCompatible(RemoteModRepository repository, String modId,
+                                                  List<String> gameVersions, @Nullable List<ModLoaderType> loaders) throws IOException {
+        List<RemoteMod.Version> all = repository.getRemoteVersionsById(modId)
                 .filter(v -> v.datePublished() != null && v.file() != null && v.file().url() != null)
+                .collect(Collectors.toList());
+        List<RemoteMod.Version> candidates = all.stream()
                 .filter(v -> intersects(v.gameVersions(), gameVersions))
-                .collect(Collectors.toList()));
+                .collect(Collectors.toList());
         if (candidates.isEmpty())
-            return null;
+            return new Selection(null, false);
         if (loaders != null && !loaders.isEmpty()) {
             List<RemoteMod.Version> precise = candidates.stream()
                     .filter(v -> intersects(v.loaders(), loaders))
                     .collect(Collectors.toList());
-            if (!precise.isEmpty())
+            if (!precise.isEmpty()) {
                 candidates = precise;
+            } else {
+                List<RemoteMod.Version> unannotated = candidates.stream()
+                        .filter(v -> v.loaders() == null || v.loaders().isEmpty())
+                        .collect(Collectors.toList());
+                if (unannotated.isEmpty()) {
+                    // 游戏版本匹配的文件全部标注其他加载器：项目没有目标加载器的
+                    // 文件时视为与目标实例无关，否则是真正的加载器或游戏版本不兼容
+                    boolean hasTargetLoaderFile = all.stream()
+                            .anyMatch(v -> intersects(v.loaders(), loaders));
+                    return new Selection(null, !hasTargetLoaderFile);
+                }
+                candidates = unannotated;
+            }
         }
-        return candidates.stream()
+        return new Selection(candidates.stream()
                 .max(Comparator.comparing(RemoteMod.Version::datePublished))
-                .orElse(null);
+                .orElse(null), false);
     }
 
     private static boolean intersects(@Nullable List<?> a, @Nullable List<?> b) {
