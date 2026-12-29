@@ -143,4 +143,9 @@ public abstract class LocalizedRemoteModRepository implements RemoteModRepositor
     public Stream<RemoteMod.Version> getRemoteVersionsById(String id) throws IOException {
         return getBackedRemoteModRepository().getRemoteVersionsById(id);
     }
+
+    @Override
+    public Stream<RemoteMod.Version> getRemoteVersionsById(String id, String gameVersion) throws IOException {
+        return getBackedRemoteModRepository().getRemoteVersionsById(id, gameVersion);
+    }
 }

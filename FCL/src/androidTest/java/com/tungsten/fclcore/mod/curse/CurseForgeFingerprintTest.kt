@@ -2,8 +2,10 @@ package com.tungsten.fclcore.mod.curse
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.tungsten.fclcore.util.gson.JsonUtils
 import com.tungsten.fclcore.util.hash32
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
@@ -74,6 +76,18 @@ class CurseForgeFingerprintTest {
         } finally {
             file.delete()
         }
+    }
+
+    /**
+     * 响应缺失 exactMatches 时，访问器应返回空列表而不是 null。
+     */
+    @Test
+    fun fingerprintMatchesResultHandlesMissingExactMatches() {
+        val type = Class.forName("com.tungsten.fclcore.mod.curse.CurseForgeRemoteModRepository\$FingerprintMatchesResult")
+        val result = JsonUtils.GSON.fromJson("{\"exactFingerprints\":[]}", type)
+        val accessor = type.getDeclaredMethod("exactMatches")
+        accessor.isAccessible = true
+        assertTrue((accessor.invoke(result) as List<*>).isEmpty())
     }
 
     companion object {

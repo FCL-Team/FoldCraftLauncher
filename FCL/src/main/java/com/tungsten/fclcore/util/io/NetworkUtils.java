@@ -286,15 +286,24 @@ public final class NetworkUtils {
     public static String readData(HttpURLConnection con) throws IOException {
         try {
             try (InputStream stdout = con.getInputStream()) {
-                return IOUtils.readFullyAsString("gzip".equals(con.getContentEncoding()) ? IOUtils.wrapFromGZip(stdout) : stdout);
+                return IOUtils.readFullyAsString(isGzipEncoded(con) ? IOUtils.wrapFromGZip(stdout) : stdout);
             }
         } catch (IOException e) {
             try (InputStream stderr = con.getErrorStream()) {
                 if (stderr == null)
                     throw e;
-                return IOUtils.readFullyAsString("gzip".equals(con.getContentEncoding()) ? IOUtils.wrapFromGZip(stderr) : stderr);
+                return IOUtils.readFullyAsString(isGzipEncoded(con) ? IOUtils.wrapFromGZip(stderr) : stderr);
             }
         }
+    }
+
+    static boolean isGzipEncoded(HttpURLConnection con) {
+        String encoding = con.getContentEncoding();
+        if (encoding == null) {
+            return false;
+        }
+        encoding = encoding.trim();
+        return "gzip".equalsIgnoreCase(encoding) || "x-gzip".equalsIgnoreCase(encoding);
     }
 
     public static String detectFileName(URL url) throws IOException {
