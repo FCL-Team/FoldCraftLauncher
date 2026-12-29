@@ -160,7 +160,7 @@ public abstract class HttpRequest {
         public String getString() throws IOException {
             return getStringWithRetry(() -> {
                 HttpURLConnection con = resolveConnection(createTextConnection());
-                return IOUtils.readFullyAsString("gzip".equals(con.getContentEncoding()) ? IOUtils.wrapFromGZip(con.getInputStream()) : con.getInputStream());
+                return IOUtils.readFullyAsString(NetworkUtils.isGzipEncoded(con) ? IOUtils.wrapFromGZip(con.getInputStream()) : con.getInputStream());
             }, retryTimes);
         }
     }

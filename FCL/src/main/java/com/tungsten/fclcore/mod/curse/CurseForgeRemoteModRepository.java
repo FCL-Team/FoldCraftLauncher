@@ -18,7 +18,6 @@
 package com.tungsten.fclcore.mod.curse;
 
 import static com.tungsten.fclcore.util.Lang.mapOf;
-import static com.tungsten.fclcore.util.Lang.requireNonNullElse;
 import static com.tungsten.fclcore.util.Logging.LOG;
 import static com.tungsten.fclcore.util.Pair.pair;
 
@@ -314,15 +313,11 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
                 .filter(Objects::nonNull)
                 .filter(candidate -> candidate.fileFingerprint() == hash)
                 .findFirst().orElse(null);
-        boolean definiteMiss = result.exactFingerprints() != null && !result.exactFingerprints().contains(hash);
+        boolean definiteMiss = isDefiniteMiss(result, hash);
         if (match != null || definiteMiss) {
             RemoteModCache.putCached("cf:fp:" + hash, RemoteModCache.TTL_PERMANENT, match, CurseAddon.LatestFile.class);
         }
         return match == null ? Optional.empty() : Optional.of(match.toVersion());
-    }
-
-    public static Map<Path, Optional<RemoteMod.Version>> getRemoteVersionsByLocalFiles(Collection<Path> files) {
-        return getRemoteVersionsByLocalFiles(files, () -> false);
     }
 
     public static Map<Path, Optional<RemoteMod.Version>> getRemoteVersionsByLocalFiles(
@@ -363,7 +358,7 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
                         .collect(Collectors.toMap(CurseAddon.LatestFile::fileFingerprint, file -> file, (first, second) -> first));
                 for (long hash : batch) {
                     CurseAddon.LatestFile match = matches.get(hash);
-                    if (match != null || (result.exactFingerprints() != null && !result.exactFingerprints().contains(hash))) {
+                    if (match != null || isDefiniteMiss(result, hash)) {
                         Optional<RemoteMod.Version> version = Optional.ofNullable(match).map(CurseAddon.LatestFile::toVersion);
                         for (Path file : filesByFingerprint.get(hash)) {
                             versions.put(file, version);
@@ -388,6 +383,15 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
                 .getJson(new TypeToken<Response<FingerprintMatchesResult>>() {
                 }.getType());
         return response.data();
+    }
+
+    private static boolean isDefiniteMiss(FingerprintMatchesResult result, long hash) {
+        List<Long> exactFingerprints = result.exactFingerprints();
+        if (exactFingerprints != null) {
+            return !exactFingerprints.contains(hash);
+        }
+        // 服务端未返回 exactFingerprints 时沿用旧逻辑：没有 exactMatches 即视为未命中
+        return result.exactMatches().isEmpty();
     }
 
     /**
@@ -552,8 +556,10 @@ public final class CurseForgeRemoteModRepository implements RemoteModRepository 
      */
     private record FingerprintMatchesResult(List<FingerprintMatch> exactMatches,
                                             List<Long> exactFingerprints) {
-        private FingerprintMatchesResult {
-            exactMatches = requireNonNullElse(exactMatches, List.of());
+        // Android 上记录类经 D8 脱糖后 Gson 通过 Unsafe 实例化，不会执行构造器，空值兜底必须放在访问器里
+        @Override
+        public List<FingerprintMatch> exactMatches() {
+            return exactMatches == null ? List.of() : exactMatches;
         }
     }
 
