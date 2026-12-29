@@ -116,6 +116,7 @@ public abstract class FetchTask<T> extends Task<T> {
                         return;
                     } catch (IOException e) {
                         Logging.LOG.log(Level.WARNING, "Unable to use cached file " + url, e);
+                        repository.removeRemoteEntry(url.toString());
                     }
                 } catch (IOException ignored) {
                 }

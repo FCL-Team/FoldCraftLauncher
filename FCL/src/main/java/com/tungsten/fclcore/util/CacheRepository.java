@@ -38,6 +38,7 @@ import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
@@ -58,6 +59,7 @@ public class CacheRepository {
     private Path commonDirectory;
     private Path cacheDirectory;
     private Path indexFile;
+    private FileTime indexFileLastModified;
     private Map<String, ETagItem> index;
     private final Map<String, Storage> storages = new ConcurrentHashMap<>();
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
@@ -74,16 +76,21 @@ public class CacheRepository {
             }
 
             if (Files.isRegularFile(indexFile)) {
+                FileTime lastModified = Files.getLastModifiedTime(indexFile);
                 ETagIndex raw = JsonUtils.GSON.fromJson(FileUtils.readText(indexFile), ETagIndex.class);
                 if (raw == null)
                     index = new HashMap<>();
                 else
                     index = joinETagIndexes(raw.eTag);
-            } else
+                indexFileLastModified = lastModified;
+            } else {
                 index = new HashMap<>();
+                indexFileLastModified = null;
+            }
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Unable to read index file", e);
             index = new HashMap<>();
+            indexFileLastModified = null;
         } finally {
             lock.writeLock().unlock();
         }
@@ -181,9 +188,9 @@ public class CacheRepository {
             lock.readLock().unlock();
         }
         if (eTagItem == null) throw new IOException("Cannot find the URL");
-        if (StringUtils.isBlank(eTagItem.hash) || !fileExists(SHA1, eTagItem.hash)) throw new FileNotFoundException();
         if (checkExpires && System.currentTimeMillis() > eTagItem.expires)
             throw new CacheExpiredException(eTagItem.expires);
+        if (StringUtils.isBlank(eTagItem.hash) || !fileExists(SHA1, eTagItem.hash)) throw new FileNotFoundException();
         Path file = getFile(SHA1, eTagItem.hash);
         if (Files.getLastModifiedTime(file).toMillis() != eTagItem.localLastModified) {
             String hash = DigestUtils.digestToString(SHA1, file);
@@ -198,11 +205,18 @@ public class CacheRepository {
     }
 
     public void removeRemoteEntry(String url) {
-        lock.readLock().lock();
+        lock.writeLock().lock();
         try {
             index.remove(url);
+            if (indexFile != null && Files.isRegularFile(indexFile)) {
+                try {
+                    saveETagIndex();
+                } catch (IOException e) {
+                    LOG.log(Level.WARNING, "Unable to save index file", e);
+                }
+            }
         } finally {
-            lock.readLock().unlock();
+            lock.writeLock().unlock();
         }
     }
 
@@ -243,9 +257,11 @@ public class CacheRepository {
         }, conn);
     }
 
+    private static final Pattern NO_STORE = Pattern.compile("(?i)(?:^|,)\\s*no-store\\s*(?:[=,]|$)");
+
     private static final Pattern NO_CACHE = Pattern.compile("(?i)(?:^|,)\\s*no-cache\\s*(?:[=,]|$)");
 
-    private static final Pattern MAX_AGE = Pattern.compile("(s-maxage|max-age)=(?<time>[0-9]+)");
+    private static final Pattern MAX_AGE = Pattern.compile("(?i)(?:^|,)\\s*max-age\\s*=\\s*(?<time>[0-9]+)\\s*(?:,|$)");
 
     public synchronized void cacheData(ExceptionalSupplier<CacheResult, IOException> cacheSupplier, URLConnection conn) throws IOException {
         String eTag = conn.getHeaderField("ETag");
@@ -258,7 +274,7 @@ public class CacheRepository {
         try {
             String cacheControl = getAllHeaderValues(conn, "Cache-Control");
             if (StringUtils.isNotBlank(cacheControl)) {
-                if (cacheControl.contains("no-store"))
+                if (NO_STORE.matcher(cacheControl).find())
                     return;
 
                 if (NO_CACHE.matcher(cacheControl).find())
@@ -268,7 +284,7 @@ public class CacheRepository {
                 if (matcher.find()) {
                     long seconds = Long.parseLong(matcher.group("time"));
                     expires = Instant.now().plusSeconds(seconds).toEpochMilli();
-                    freshByMaxAge = seconds > 0 && matcher.group(1).equals("max-age");
+                    freshByMaxAge = seconds > 0;
                     break expires;
                 }
             }
@@ -358,8 +374,12 @@ public class CacheRepository {
         try (FileChannel channel = FileChannel.open(indexFile, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
             FileLock lock = channel.lock();
             try {
-                ETagIndex indexOnDisk = JsonUtils.fromMaybeMalformedJson(new String(IOUtils.readFullyWithoutClosing(Channels.newInputStream(channel)), UTF_8), ETagIndex.class);
-                Map<String, ETagItem> newIndex = joinETagIndexes(index.values(), indexOnDisk == null ? null : indexOnDisk.eTag);
+                FileTime lastModified = Lang.ignoringException(() -> Files.getLastModifiedTime(indexFile));
+                Map<String, ETagItem> newIndex = index;
+                if (lastModified != null && (indexFileLastModified == null || indexFileLastModified.compareTo(lastModified) < 0)) {
+                    ETagIndex indexOnDisk = JsonUtils.fromMaybeMalformedJson(new String(IOUtils.readFullyWithoutClosing(Channels.newInputStream(channel)), UTF_8), ETagIndex.class);
+                    newIndex = joinETagIndexes(index.values(), indexOnDisk == null ? null : indexOnDisk.eTag);
+                }
                 channel.truncate(0);
                 ByteBuffer writeTo = ByteBuffer.wrap(JsonUtils.GSON.toJson(new ETagIndex(newIndex.values())).getBytes(UTF_8));
                 while (writeTo.hasRemaining()) {
@@ -368,6 +388,7 @@ public class CacheRepository {
                     }
                 }
                 this.index = newIndex;
+                this.indexFileLastModified = Files.getLastModifiedTime(indexFile);
             } finally {
                 lock.release();
             }

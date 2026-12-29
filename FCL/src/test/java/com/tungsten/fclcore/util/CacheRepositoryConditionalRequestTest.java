@@ -185,4 +185,110 @@ public class CacheRepositoryConditionalRequestTest {
             server.stop();
         }
     }
+
+    @Test
+    public void updatedValidatorsPersistAcrossReload() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        NanoHTTPD server = startServer(session -> {
+            if (calls.incrementAndGet() == 1) {
+                NanoHTTPD.Response response = respond(NanoHTTPD.Response.Status.OK, "old");
+                response.addHeader("ETag", "\"old\"");
+                response.addHeader("Last-Modified", TIMESTAMP);
+                return response;
+            }
+            NanoHTTPD.Response response = respond(NanoHTTPD.Response.Status.OK, "new");
+            response.addHeader("ETag", "\"new\"");
+            response.addHeader("Cache-Control", "max-age=3600");
+            return response;
+        });
+        try {
+            URL url = new URL("http://127.0.0.1:" + server.getListeningPort() + "/");
+            Path directory = temporaryFolder.newFolder().toPath();
+            CacheRepository repository = new CacheRepository();
+            repository.changeDirectory(directory);
+            assertEquals("old", request(url, repository));
+            assertEquals("new", request(url, repository));
+
+            CacheRepository reloaded = new CacheRepository();
+            reloaded.changeDirectory(directory);
+            assertEquals("new", FileUtils.readText(reloaded.getCachedRemoteFile(url, true)));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void noStoreDirectiveIsCaseInsensitive() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        NanoHTTPD server = startServer(session -> {
+            NanoHTTPD.Response response = respond(NanoHTTPD.Response.Status.OK, Integer.toString(requests.incrementAndGet()));
+            response.addHeader("Cache-Control", "No-Store, Max-Age=3600");
+            return response;
+        });
+        try {
+            URL url = new URL("http://127.0.0.1:" + server.getListeningPort() + "/");
+            Path directory = temporaryFolder.newFolder().toPath();
+            CacheRepository repository = new CacheRepository();
+            repository.changeDirectory(directory);
+            assertEquals("1", request(url, repository));
+            try {
+                repository.getCachedRemoteFile(url, true);
+                fail("no-store response must not be cached");
+            } catch (IOException ignored) {
+            }
+            assertEquals("2", request(url, repository));
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void maxAgeDirectiveIsCaseInsensitive() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        NanoHTTPD server = startServer(session -> {
+            NanoHTTPD.Response response = respond(NanoHTTPD.Response.Status.OK, Integer.toString(requests.incrementAndGet()));
+            response.addHeader("Cache-Control", "Max-Age=3600");
+            return response;
+        });
+        try {
+            URL url = new URL("http://127.0.0.1:" + server.getListeningPort() + "/");
+            Path directory = temporaryFolder.newFolder().toPath();
+            CacheRepository repository = new CacheRepository();
+            repository.changeDirectory(directory);
+            assertEquals("1", request(url, repository));
+            assertEquals("1", FileUtils.readText(repository.getCachedRemoteFile(url, true)));
+            assertEquals(1, requests.get());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @Test
+    public void sharedMaxAgeDoesNotOverrideMaxAge() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        NanoHTTPD server = startServer(session -> {
+            NanoHTTPD.Response response = respond(NanoHTTPD.Response.Status.OK, Integer.toString(requests.incrementAndGet()));
+            response.addHeader("Cache-Control", "s-maxage=86400, Max-Age=1");
+            response.addHeader("ETag", "\"v1\"");
+            return response;
+        });
+        try {
+            URL url = new URL("http://127.0.0.1:" + server.getListeningPort() + "/");
+            Path directory = temporaryFolder.newFolder().toPath();
+            CacheRepository repository = new CacheRepository();
+            repository.changeDirectory(directory);
+            assertEquals("1", request(url, repository));
+            assertEquals("1", FileUtils.readText(repository.getCachedRemoteFile(url, true)));
+
+            Thread.sleep(1100);
+            try {
+                repository.getCachedRemoteFile(url, true);
+                fail("Expected CacheExpiredException");
+            } catch (CacheRepository.CacheExpiredException ignored) {
+            }
+            assertEquals("2", request(url, repository));
+        } finally {
+            server.stop();
+        }
+    }
 }
