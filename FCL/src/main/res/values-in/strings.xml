@@ -120,7 +120,7 @@
     <string name="account_cape_hidden">Cape tersembunyi</string>
     <string name="account_state_no_account">Tidak ada akun</string>
     <string name="account_state_add">Klik untuk menambahkan</string>
-    <string name="action_refresh">Menyegarkan</string>
+    <string name="action_refresh">Segarkan</string>
     <string name="action_retry">Coba lagi</string>
     <string name="action_share">Bagikan</string>
     <string name="action_upload">Unggah log</string>
@@ -492,4 +492,23 @@
     <string name="menu_settings_quick_input_button">Mengelola</string>
     <string name="install_installer_install_offline_extension">Pemasang Forge/OptiFine</string>
     <string name="settings_fcl_renderer_desc">Pilih implementasi renderer OpenGL.</string>
+    <string name="game_crash_reason_mod_resolution_missing_minecraft">Permainan mengalami kerusakan (crash) karena ada mod yang tidak kompatibel dengan versi Minecraft saat ini.\n\n%1$s memerlukan Minecraft versi %2$s.\n\nJika Anda ingin bermain dengan versi mod ini terpasang, Anda perlu mengubah versi instans (instance) permainan.\nJika tidak, Anda harus memasang versi mod yang kompatibel dengan versi Minecraft ini.</string>
+    <string name="game_crash_reason_mod_resolution_mod_version">%1$s (Versi: %2$s)</string>
+    <string name="game_crash_reason_mod_resolution_mod_version_any">%1$s (Versi Apa Pun)</string>
+    <string name="game_crash_reason_modlauncher_8">Permainan mengalami crash karena versi Forge yang Anda gunakan saat ini tidak kompatibel dengan instalasi Java Anda, silakan coba perbarui Forge.</string>
+    <string name="game_crash_reason_no_class_def_found_error">Permainan tidak dapat dijalankan karena kode yang tidak lengkap.\n\nInstansi permainan Anda kehilangan %1$s; hal ini mungkin disebabkan oleh mod yang tidak ada, pemasangan mod yang tidak kompatibel, atau adanya berkas yang rusak.\n\nAnda mungkin perlu memasang ulang permainan beserta semua mod-nya, atau meminta bantuan kepada orang lain.</string>
+    <string name="game_crash_reason_no_such_method_error">Permainan tidak dapat dijalankan karena kode yang tidak lengkap.\n\nInstansi permainan Anda mungkin kekurangan mod, terdapat mod yang tidak kompatibel, atau ada berkas yang rusak.\n\nAnda mungkin perlu memasang ulang permainan beserta semua mod-nya, atau meminta bantuan kepada orang lain.</string>
+    <string name="game_crash_reason_opengl_not_supported">Permainan mengalami kerusakan karena OpenGL tidak didukung oleh perender Anda.</string>
+    <string name="game_crash_reason_out_of_memory">Gim tersebut mengalami kerusakan (crash) karena kehabisan memori.\n\nHal ini bisa terjadi karena memori yang tersedia tidak mencukupi, atau karena terlalu banyak mod yang terpasang. Anda dapat mencoba mengatasinya dengan menambah alokasi memori melalui pengaturan gim.\n\nJika masalah ini masih terus terjadi, mungkin Anda memerlukan perangkat yang lebih mumpuni.</string>
+    <string name="game_crash_reason_resolution_too_high">Permainan mengalami kerusakan (crash) karena Anda menggunakan paket sumber daya (resource pack) dengan resolusi tekstur yang terlalu tinggi.\n\nAnda sebaiknya beralih ke paket sumber daya dengan resolusi yang lebih rendah.</string>
+    <string name="game_crash_reason_processing_of_javaagent_failed">Permainan saat ini mengalami kerusakan (crash) karena pemrosesan -javaagent gagal.\nJika Anda menambahkan parameter yang relevan ke dalam parameter mesin virtual Java (Java virtual machine), harap periksa apakah parameter tersebut sah dan benar.</string>
+    <string name="game_crash_reason_stacktrace">Penyebab kerusakan (crash) tidak diketahui.\n\nTerdapat beberapa kata kunci yang mungkin memuat ID Mod. Anda dapat mencarinya secara daring untuk mencari tahu sendiri masalahnya.\n\n%s</string>
+    <string name="game_crash_reason_unknown">Kami tidak dapat mengetahui penyebab gim tersebut mengalami crash, silakan periksa log gim.\n\nSaat meminta bantuan kepada orang lain, pastikan untuk membagikan log gim lengkap beserta berkas laporan crash terkait kepada mereka!</string>
+    <string name="game_crash_reason_unsatisfied_link_error">Tidak dapat meluncurkan Minecraft karena ada pustaka yang hilang: %1$s.</string>
+    <string name="game_crash_title">Permainan Mengalami Crash</string>
+    <string name="game_crash_title_add">Anda sebaiknya mengirimkan berkas log kerusakan (crash log) secara lengkap, alih-alih mengambil tangkapan layar</string>
+    <string name="help">Membantu</string>
+    <string name="help_website">Situs web</string>
+    <string name="input_hint_not_empty">Diperlukan</string>
+    <string name="input_hint_optional">Opsional</string>
 </resources>
