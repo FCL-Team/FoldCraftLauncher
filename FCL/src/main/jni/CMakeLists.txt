@@ -251,13 +251,14 @@ target_link_libraries(
         pojavexec
 )
 
-# 模块：jsound - OpenJDK libjsound 核心 + OpenAL 平台后端
+# 模块：jsound - OpenJDK libjsound 核心 + OpenAL 播放 / OpenSL ES 录制后端
 # 为四套 JRE（jre8/17/21/25）提供 javax.sound.sampled 的原生实现，
 # 核心 .c/.h 文件 vendor 自 openjdk/jdk17u
 # （https://github.com/openjdk/jdk17u/blob/master/src/java.desktop/share/native/libjsound，
 # GPL-2.0 + Classpath 异常，与本项目 GPL-3.0 兼容；8u 与 17u 的该目录字节级一致，
 # 故一套源码可同时服务两代 ABI）。PORT/MIDI 子系统关闭（桩返回 0 设备），
-# 音频路径由 jsound_openal.c 桥接 OpenAL，JDK8 的 Platform 额外 native 由 jdk8_compat.c 补齐
+# 音频路径由 jsound_openal.c 桥接 OpenAL（播放）与 OpenSL ES（录制），JDK8 的
+# Platform 额外 native 由 jdk8_compat.c 补齐
 add_library(
         jsound
         SHARED
@@ -298,6 +299,7 @@ target_link_libraries(
         PRIVATE
         log
         dl
+        OpenSLES
 )
 
 # 模块：flite 系列 shim —— 游戏 text2speech 经 JNA 按名加载的 flite 语音引擎接口，

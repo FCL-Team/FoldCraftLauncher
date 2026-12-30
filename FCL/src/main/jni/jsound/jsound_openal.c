@@ -1,27 +1,25 @@
 /*
- * libjsound 的 OpenAL 平台后端：按 DirectAudio.h 契约实现 DAUDIO_* 全部接口。
- * 参考 DirectAudio.h（https://github.com/openjdk/jdk17u/blob/master/src/java.desktop/share/native/libjsound/DirectAudio.h）。
+ * libjsound 的 Android 平台后端：按 DirectAudio.h 契约实现 DAUDIO_* 全部接口。
+ * 播放走 OpenAL，录制走 OpenSL ES，两者互不依赖。
  *
- * libopenal 由 FCLauncher 在 JVM 启动前以 RTLD_GLOBAL 预加载，这里按 soname
- * 复用同一实例；桥接自建独立的 device/context，但只通过 alcSetThreadContext 把它
- * 设为调用线程私有 current，退出前还原原值，绝不触碰进程全局 current——
- * alcMakeContextCurrent 会同时改写全局 current 并清空调用线程的 TLS，游戏侧
- * （paulscode/LWJGL）的 context 会被抢占：其线程上的 AL 调用全部落进桥接
- * context，source ID 尽数失效；被孤立的 context 还会被 OpenAL Soft 1.25+ 的
- * alcCloseDevice 以 "Releasing orphaned context" 隐式销毁，原版音效全失
- * （issue #1969）。
+ * 播放参考 DirectAudio.h（https://github.com/openjdk/jdk17u/blob/master/src/java.desktop/share/native/libjsound/DirectAudio.h）。
+ * libopenal 由 FCLauncher 在 JVM 启动前预加载，这里按 soname 复用同一实例；
+ * 桥接自建独立的 device/context，只通过 alcSetThreadContext 设为调用线程私有
+ * current，退出前还原原值，不触碰进程全局 current。缺少线程局部 context 扩展
+ * 的 OpenAL 直接判为播放不可用，避免回退到全局 current 导致游戏侧 context 被抢占。
  *
- * 本后端只接收 OpenAL 原生格式（16-bit signed LE / 8-bit unsigned LE，1~2 声道），
- * 请求格式与其不一致时的符号/大小端/增益转换由 DirectAudioDevice.c 通用层完成；
- * 播放位置沿用 ALSA 后端的相对估算公式（javaBytePos 减去设备内未播字节），
- * 使 setFramePosition 驱动的 Clip 循环语义与桌面端一致。
+ * 录制直接使用 OpenSL ES AudioRecorder，不经过 OpenAL，也不依赖播放设备初始化。
+ * 只支持 16-bit signed little-endian、1~2 声道；符号/大小端/增益转换由
+ * DirectAudioDevice.c 通用层完成。读写按 ALSA 后端的非阻塞语义返回当前可读写
+ * 的字节数，等待与重试由 Java 层负责，不在持有 Java 层锁时阻塞。
  */
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <android/log.h>
+#include <SLES/OpenSLES.h>
+#include <SLES/OpenSLES_Android.h>
 
 #include "SoundDefs.h"
 #include "DirectAudio.h"
@@ -35,8 +33,13 @@
 #define PLAYBACK_BUFFERS 6
 #define CHUNK_MS 50
 
+/* 录制：OpenSL ES 队列 2 块，每块 20ms；读取走独立的环形缓冲 */
+#define CAPTURE_QUEUE_BUFFERS 2
+#define CAPTURE_BLOCK_MS 20
+
 /* ---- OpenAL 常量（仅列出用到的） ---- */
 #define JSOUND_AL_NONE 0
+#define JSOUND_AL_NO_ERROR 0
 #define JSOUND_AL_SOURCE_STATE 0x1010
 #define JSOUND_AL_BUFFERS_PROCESSED 0x1016
 #define JSOUND_AL_PLAYING 0x1012
@@ -47,7 +50,6 @@
 #define JSOUND_AL_FORMAT_STEREO8 0x1102
 #define JSOUND_AL_FORMAT_STEREO16 0x1103
 #define JSOUND_ALC_TRUE 1
-#define JSOUND_ALC_CAPTURE_SAMPLES 0x3110
 
 typedef struct ALCdevice ALCdevice;
 typedef struct ALCcontext ALCcontext;
@@ -56,27 +58,17 @@ typedef int ALint;
 typedef unsigned int ALuint;
 typedef int ALsizei;
 typedef float ALfloat;
-typedef int ALCenum;
 typedef int ALCint;
-typedef unsigned int ALCuint;
 typedef char ALCchar;
 typedef char ALCboolean;
-typedef int ALCsizei;
 
 typedef ALCdevice* (*alcOpenDeviceFn)(const ALCchar*);
 typedef ALCboolean (*alcCloseDeviceFn)(ALCdevice*);
 typedef ALCcontext* (*alcCreateContextFn)(ALCdevice*, const ALCint*);
 typedef void (*alcDestroyContextFn)(ALCcontext*);
-typedef ALCboolean (*alcMakeContextCurrentFn)(ALCcontext*);
-typedef ALCcontext* (*alcGetCurrentContextFn)(void);
 typedef ALCcontext* (*alcGetThreadContextFn)(void);
 typedef ALCboolean (*alcSetThreadContextFn)(ALCcontext*);
-typedef ALCdevice* (*alcCaptureOpenDeviceFn)(const ALCchar*, ALCuint, ALCenum, ALCsizei);
-typedef ALCboolean (*alcCaptureCloseDeviceFn)(ALCdevice*);
-typedef void (*alcCaptureStartFn)(ALCdevice*);
-typedef void (*alcCaptureStopFn)(ALCdevice*);
-typedef void (*alcCaptureSamplesFn)(ALCdevice*, void*, ALCsizei);
-typedef void (*alcGetIntegervFn)(ALCdevice*, ALCenum, ALCsizei, ALCint*);
+typedef ALenum (*alGetErrorFn)(void);
 typedef void (*alGenSourcesFn)(ALsizei, ALuint*);
 typedef void (*alDeleteSourcesFn)(ALsizei, const ALuint*);
 typedef void (*alGenBuffersFn)(ALsizei, ALuint*);
@@ -98,16 +90,9 @@ static alcOpenDeviceFn p_alcOpenDevice;
 static alcCloseDeviceFn p_alcCloseDevice;
 static alcCreateContextFn p_alcCreateContext;
 static alcDestroyContextFn p_alcDestroyContext;
-static alcMakeContextCurrentFn p_alcMakeContextCurrent;
-static alcGetCurrentContextFn p_alcGetCurrentContext;
-static alcGetThreadContextFn p_alcGetThreadContext;   /* 可选：缺失时按无旧 TLS 处理 */
-static alcSetThreadContextFn p_alcSetThreadContext;   /* 可选：缺失时退回全局 current */
-static alcCaptureOpenDeviceFn p_alcCaptureOpenDevice;
-static alcCaptureCloseDeviceFn p_alcCaptureCloseDevice;
-static alcCaptureStartFn p_alcCaptureStart;
-static alcCaptureStopFn p_alcCaptureStop;
-static alcCaptureSamplesFn p_alcCaptureSamples;
-static alcGetIntegervFn p_alcGetIntegerv;
+static alcGetThreadContextFn p_alcGetThreadContext;
+static alcSetThreadContextFn p_alcSetThreadContext;
+static alGetErrorFn p_alGetError;
 static alGenSourcesFn p_alGenSources;
 static alDeleteSourcesFn p_alDeleteSources;
 static alGenBuffersFn p_alGenBuffers;
@@ -132,8 +117,6 @@ static void* jsound_dlsym(void* lib, const char* name, int* ok) {
 /* current context 守卫：ctxEnter/ctxLeave 之间，桥接 context 只对调用线程可见 */
 typedef struct {
     ALCcontext* prevThread; /* 进入前调用线程的 TLS current（退出时还原） */
-    ALCcontext* prevGlobal; /* 兜底路径进入前的全局 current（退出时还原） */
-    int viaTls;
 } JsoundCtxGuard;
 
 static int jsound_ctxActivate(JsoundCtxGuard* g);
@@ -157,19 +140,9 @@ static int jsound_initEngineLocked(void) {
     p_alcCloseDevice = (alcCloseDeviceFn) jsound_dlsym(lib, "alcCloseDevice", &ok);
     p_alcCreateContext = (alcCreateContextFn) jsound_dlsym(lib, "alcCreateContext", &ok);
     p_alcDestroyContext = (alcDestroyContextFn) jsound_dlsym(lib, "alcDestroyContext", &ok);
-    p_alcMakeContextCurrent = (alcMakeContextCurrentFn) jsound_dlsym(lib, "alcMakeContextCurrent", &ok);
-    p_alcGetCurrentContext = (alcGetCurrentContextFn) jsound_dlsym(lib, "alcGetCurrentContext", &ok);
     p_alcSetThreadContext = (alcSetThreadContextFn) dlsym(lib, "alcSetThreadContext");
     p_alcGetThreadContext = (alcGetThreadContextFn) dlsym(lib, "alcGetThreadContext");
-    if (p_alcSetThreadContext == NULL) {
-        JSOUND_LOGW("alcSetThreadContext 不可用，退回全局 current（可能与游戏音频引擎互相抢占）");
-    }
-    p_alcCaptureOpenDevice = (alcCaptureOpenDeviceFn) jsound_dlsym(lib, "alcCaptureOpenDevice", &ok);
-    p_alcCaptureCloseDevice = (alcCaptureCloseDeviceFn) jsound_dlsym(lib, "alcCaptureCloseDevice", &ok);
-    p_alcCaptureStart = (alcCaptureStartFn) jsound_dlsym(lib, "alcCaptureStart", &ok);
-    p_alcCaptureStop = (alcCaptureStopFn) jsound_dlsym(lib, "alcCaptureStop", &ok);
-    p_alcCaptureSamples = (alcCaptureSamplesFn) jsound_dlsym(lib, "alcCaptureSamples", &ok);
-    p_alcGetIntegerv = (alcGetIntegervFn) jsound_dlsym(lib, "alcGetIntegerv", &ok);
+    p_alGetError = (alGetErrorFn) jsound_dlsym(lib, "alGetError", &ok);
     p_alGenSources = (alGenSourcesFn) jsound_dlsym(lib, "alGenSources", &ok);
     p_alDeleteSources = (alDeleteSourcesFn) jsound_dlsym(lib, "alDeleteSources", &ok);
     p_alGenBuffers = (alGenBuffersFn) jsound_dlsym(lib, "alGenBuffers", &ok);
@@ -182,6 +155,11 @@ static int jsound_initEngineLocked(void) {
     p_alSourcei = (alSourceiFn) jsound_dlsym(lib, "alSourcei", &ok);
     p_alGetSourcei = (alGetSourceiFn) jsound_dlsym(lib, "alGetSourcei", &ok);
     if (!ok) {
+        return 0;
+    }
+    if (p_alcSetThreadContext == NULL || p_alcGetThreadContext == NULL) {
+        JSOUND_LOGE("OpenAL 缺少线程局部 context 扩展，拒绝使用全局 current，Java Sound 播放不可用");
+        dlclose(lib);
         return 0;
     }
 
@@ -210,24 +188,14 @@ static int jsound_initEngineLocked(void) {
     }
     jsound_ctxLeave(&guard);
     g_engineReady = 1;
-    JSOUND_LOGI("OpenAL 设备就绪（current 走 %s）",
-                p_alcSetThreadContext != NULL ? "线程局部 context" : "全局 context 还原兜底");
+    JSOUND_LOGI("OpenAL 设备就绪（线程局部 context）");
     return 1;
 }
 
 /* 引擎就绪的前提下激活桥接 context；须与 jsound_ctxLeave 在同线程成对调用 */
 static int jsound_ctxActivate(JsoundCtxGuard* g) {
-    if (p_alcSetThreadContext != NULL) {
-        g->viaTls = 1;
-        g->prevThread = p_alcGetThreadContext != NULL ? p_alcGetThreadContext() : NULL;
-        if (p_alcSetThreadContext(g_context) == JSOUND_ALC_TRUE) {
-            return 1;
-        }
-        /* 设置失败则 TLS 未动，转兜底路径 */
-        g->viaTls = 0;
-    }
-    g->prevGlobal = p_alcGetCurrentContext();
-    return p_alcMakeContextCurrent(g_context) == JSOUND_ALC_TRUE;
+    g->prevThread = p_alcGetThreadContext();
+    return p_alcSetThreadContext(g_context) == JSOUND_ALC_TRUE;
 }
 
 /* 进入后端接口时调用：确保引擎就绪并激活桥接 context */
@@ -243,24 +211,31 @@ static int jsound_ctxEnter(JsoundCtxGuard* g) {
 }
 
 static void jsound_ctxLeave(JsoundCtxGuard* g) {
-    if (g->viaTls) {
-        p_alcSetThreadContext(g->prevThread);
-    } else {
-        p_alcMakeContextCurrent(g->prevGlobal);
-    }
+    p_alcSetThreadContext(g->prevThread);
 }
 
-static void jsound_msleep(long ms) {
-    struct timespec ts;
-    ts.tv_sec = ms / 1000;
-    ts.tv_nsec = (ms % 1000) * 1000000L;
-    nanosleep(&ts, NULL);
-}
+typedef struct {
+    SLObjectItf engineObj;
+    SLEngineItf engine;
+    SLObjectItf recorderObj;
+    SLRecordItf record;
+    SLAndroidSimpleBufferQueueItf bq;
+    int bufBytes;
+    char* bufs[CAPTURE_QUEUE_BUFFERS];
+    int nextEnqueue;    /* 下一个完成的队列 buffer 下标（FIFO） */
+    char* ring;         /* 已完成并由回调拷贝出的 PCM 数据 */
+    int ringCapacity;
+    int ringRead;
+    int ringWrite;
+    int ringSize;
+    pthread_mutex_t lock;
+} CaptureInfo;
 
 typedef struct {
     int isSource;
     int frameSize;
     int sampleRate;
+    int started;        /* 播放：DAUDIO_Start 到 DAUDIO_Stop；录制：录制状态 */
     /* 播放 */
     ALenum alFormat;
     ALuint source;
@@ -270,19 +245,33 @@ typedef struct {
     int queuedCount;    /* 已入队未播完的 buffer 数 */
     int chunkBytes;     /* 单块 50ms 的字节数（整帧对齐） */
     int capacityBytes;  /* PLAYBACK_BUFFERS * chunkBytes */
-    int started;
     /* 录制 */
-    ALCdevice* capture;
-    int captureCapacityBytes;
+    CaptureInfo capture;
 } LineInfo;
+
+/* 检查并清空当前线程的 OpenAL 错误；有错误时记日志 */
+static int jsound_alCheck(const char* where) {
+    ALenum err = p_alGetError();
+    if (err != JSOUND_AL_NO_ERROR) {
+        JSOUND_LOGE("OpenAL 错误 0x%x（%s）", (unsigned) err, where);
+        return 0;
+    }
+    return 1;
+}
 
 /* 回收播完的 buffer */
 static void jsound_reclaim(LineInfo* info) {
     ALint processed = 0;
     p_alGetSourcei(info->source, JSOUND_AL_BUFFERS_PROCESSED, &processed);
-    while (processed-- > 0) {
+    if (!jsound_alCheck("alGetSourcei(AL_BUFFERS_PROCESSED)")) {
+        return;
+    }
+    while (processed-- > 0 && info->queuedCount > 0) {
         ALuint buf = JSOUND_AL_NONE;
         p_alSourceUnqueueBuffers(info->source, 1, &buf);
+        if (!jsound_alCheck("alSourceUnqueueBuffers")) {
+            break;
+        }
         info->bufferLens[info->ringHead] = 0;
         info->ringHead = (info->ringHead + 1) % PLAYBACK_BUFFERS;
         info->queuedCount--;
@@ -292,19 +281,27 @@ static void jsound_reclaim(LineInfo* info) {
 /* 丢弃全部已入队 buffer（Stop/Flush 路径；alSourceStop 后全部视为 processed） */
 static void jsound_dropQueued(LineInfo* info) {
     p_alSourceStop(info->source);
+    jsound_alCheck("alSourceStop");
     jsound_reclaim(info);
 }
 
 /* 启动条件满足且 source 未在播放时起播（覆盖首播与 underrun 恢复） */
-static void jsound_ensurePlaying(LineInfo* info) {
+static int jsound_ensurePlaying(LineInfo* info) {
     if (!info->started || info->queuedCount <= 0) {
-        return;
+        return 1;
     }
     ALint state = 0;
     p_alGetSourcei(info->source, JSOUND_AL_SOURCE_STATE, &state);
+    if (!jsound_alCheck("alGetSourcei(AL_SOURCE_STATE)")) {
+        return 0;
+    }
     if (state != JSOUND_AL_PLAYING) {
         p_alSourcePlay(info->source);
+        if (!jsound_alCheck("alSourcePlay")) {
+            return 0;
+        }
     }
+    return 1;
 }
 
 static ALenum jsound_alFormat(int sampleSizeInBits, int channels) {
@@ -315,6 +312,258 @@ static ALenum jsound_alFormat(int sampleSizeInBits, int channels) {
         return channels == 2 ? JSOUND_AL_FORMAT_STEREO16 : JSOUND_AL_FORMAT_MONO16;
     }
     return JSOUND_AL_NONE;
+}
+
+/* OpenSL ES 录制回调：把完成的 buffer 拷进环形缓冲后立刻重新入队 */
+static void jsound_captureCallback(SLAndroidSimpleBufferQueueItf bq, void* context) {
+    LineInfo* info = (LineInfo*) context;
+    CaptureInfo* cap = &info->capture;
+
+    pthread_mutex_lock(&cap->lock);
+    if (!info->started) {
+        pthread_mutex_unlock(&cap->lock);
+        return;
+    }
+    int idx = cap->nextEnqueue;
+    cap->nextEnqueue = (idx + 1) % CAPTURE_QUEUE_BUFFERS;
+    int freeBytes = cap->ringCapacity - cap->ringSize;
+    int n = cap->bufBytes < freeBytes ? cap->bufBytes : freeBytes;
+    if (n > 0) {
+        int first = cap->ringCapacity - cap->ringWrite;
+        if (first > n) {
+            first = n;
+        }
+        memcpy(cap->ring + cap->ringWrite, cap->bufs[idx], (size_t) first);
+        if (n > first) {
+            memcpy(cap->ring, cap->bufs[idx] + first, (size_t) (n - first));
+        }
+        cap->ringWrite = (cap->ringWrite + n) % cap->ringCapacity;
+        cap->ringSize += n;
+    }
+    SLresult result = (*bq)->Enqueue(bq, cap->bufs[idx], (SLuint32) cap->bufBytes);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("OpenSL 录制 Enqueue 失败: %d", (int) result);
+    }
+    pthread_mutex_unlock(&cap->lock);
+}
+
+static void jsound_captureRelease(CaptureInfo* cap) {
+    if (cap->recorderObj != NULL) {
+        (*cap->recorderObj)->Destroy(cap->recorderObj);
+        cap->recorderObj = NULL;
+    }
+    if (cap->engineObj != NULL) {
+        (*cap->engineObj)->Destroy(cap->engineObj);
+        cap->engineObj = NULL;
+    }
+    for (int i = 0; i < CAPTURE_QUEUE_BUFFERS; i++) {
+        free(cap->bufs[i]);
+        cap->bufs[i] = NULL;
+    }
+    free(cap->ring);
+    cap->ring = NULL;
+    pthread_mutex_destroy(&cap->lock);
+}
+
+static int jsound_captureOpen(LineInfo* info, int channels, int bufferSizeInBytes) {
+    CaptureInfo* cap = &info->capture;
+    int frameSize = info->frameSize;
+    int sampleRate = info->sampleRate;
+
+    if (pthread_mutex_init(&cap->lock, NULL) != 0) {
+        JSOUND_LOGE("初始化录制锁失败");
+        return 0;
+    }
+
+    int minBytes = frameSize * (sampleRate / 10);
+    int maxBytes = frameSize * sampleRate;
+    int ringBytes = bufferSizeInBytes;
+    if (ringBytes < minBytes) {
+        ringBytes = minBytes;
+    }
+    if (ringBytes > maxBytes) {
+        ringBytes = maxBytes;
+    }
+    ringBytes = (ringBytes / frameSize) * frameSize;
+    if (ringBytes <= 0) {
+        ringBytes = minBytes;
+    }
+    int blockFrames = sampleRate * CAPTURE_BLOCK_MS / 1000;
+    if (blockFrames < 1) {
+        blockFrames = 1;
+    }
+    cap->bufBytes = blockFrames * frameSize;
+    cap->ringCapacity = ringBytes;
+    cap->ring = (char*) calloc(1, (size_t) ringBytes);
+    if (cap->ring == NULL) {
+        JSOUND_LOGE("分配录制环形缓冲失败（%d 字节）", ringBytes);
+        jsound_captureRelease(cap);
+        return 0;
+    }
+    for (int i = 0; i < CAPTURE_QUEUE_BUFFERS; i++) {
+        cap->bufs[i] = (char*) calloc(1, (size_t) cap->bufBytes);
+        if (cap->bufs[i] == NULL) {
+            JSOUND_LOGE("分配录制缓冲失败（%d 字节）", cap->bufBytes);
+            jsound_captureRelease(cap);
+            return 0;
+        }
+    }
+
+    SLresult result = slCreateEngine(&cap->engineObj, 0, NULL, 0, NULL, NULL);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("slCreateEngine 失败: %d", (int) result);
+        jsound_captureRelease(cap);
+        return 0;
+    }
+    result = (*cap->engineObj)->Realize(cap->engineObj, SL_BOOLEAN_FALSE);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("OpenSL engine Realize 失败: %d", (int) result);
+        jsound_captureRelease(cap);
+        return 0;
+    }
+    result = (*cap->engineObj)->GetInterface(cap->engineObj, SL_IID_ENGINE, &cap->engine);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("获取 OpenSL engine 接口失败: %d", (int) result);
+        jsound_captureRelease(cap);
+        return 0;
+    }
+
+    SLDataLocator_IODevice locator = {
+        SL_DATALOCATOR_IODEVICE,
+        SL_IODEVICE_AUDIOINPUT,
+        SL_DEFAULTDEVICEID_AUDIOINPUT,
+        NULL
+    };
+    SLDataFormat_PCM pcm = {
+        SL_DATAFORMAT_PCM,
+        (SLuint32) channels,
+        (SLuint32) (sampleRate * 1000),
+        SL_PCMSAMPLEFORMAT_FIXED_16,
+        SL_PCMSAMPLEFORMAT_FIXED_16,
+        channels == 2 ? (SL_SPEAKER_FRONT_LEFT | SL_SPEAKER_FRONT_RIGHT) : SL_SPEAKER_FRONT_CENTER,
+        SL_BYTEORDER_LITTLEENDIAN
+    };
+    SLDataLocator_AndroidSimpleBufferQueue bqLoc = {
+        SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE,
+        CAPTURE_QUEUE_BUFFERS
+    };
+    SLDataSource source = { &locator, NULL };
+    SLDataSink sink = { &bqLoc, &pcm };
+    const SLInterfaceID ids[1] = { SL_IID_ANDROIDSIMPLEBUFFERQUEUE };
+    const SLboolean reqs[1] = { SL_BOOLEAN_TRUE };
+
+    result = (*cap->engine)->CreateAudioRecorder(cap->engine, &cap->recorderObj,
+                                                 &source, &sink, 1, ids, reqs);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("OpenSL CreateAudioRecorder 失败（%d Hz, %d ch）: %d",
+                    sampleRate, channels, (int) result);
+        jsound_captureRelease(cap);
+        return 0;
+    }
+    result = (*cap->recorderObj)->Realize(cap->recorderObj, SL_BOOLEAN_FALSE);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("OpenSL recorder Realize 失败: %d", (int) result);
+        jsound_captureRelease(cap);
+        return 0;
+    }
+    result = (*cap->recorderObj)->GetInterface(cap->recorderObj,
+                                               SL_IID_ANDROIDSIMPLEBUFFERQUEUE, &cap->bq);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("获取 OpenSL 录制缓冲队列失败: %d", (int) result);
+        jsound_captureRelease(cap);
+        return 0;
+    }
+    result = (*cap->recorderObj)->GetInterface(cap->recorderObj, SL_IID_RECORD, &cap->record);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("获取 OpenSL 录制接口失败: %d", (int) result);
+        jsound_captureRelease(cap);
+        return 0;
+    }
+    result = (*cap->bq)->RegisterCallback(cap->bq, jsound_captureCallback, info);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("注册 OpenSL 录制回调失败: %d", (int) result);
+        jsound_captureRelease(cap);
+        return 0;
+    }
+    return 1;
+}
+
+static int jsound_captureStart(LineInfo* info) {
+    CaptureInfo* cap = &info->capture;
+    pthread_mutex_lock(&cap->lock);
+    if (info->started) {
+        pthread_mutex_unlock(&cap->lock);
+        return TRUE;
+    }
+    cap->nextEnqueue = 0;
+    pthread_mutex_unlock(&cap->lock);
+
+    SLresult result = (*cap->bq)->Clear(cap->bq);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("OpenSL 录制 Clear 失败: %d", (int) result);
+    }
+    for (int i = 0; i < CAPTURE_QUEUE_BUFFERS; i++) {
+        result = (*cap->bq)->Enqueue(cap->bq, cap->bufs[i], (SLuint32) cap->bufBytes);
+        if (result != SL_RESULT_SUCCESS) {
+            JSOUND_LOGE("OpenSL 录制入队失败: %d", (int) result);
+            (*cap->bq)->Clear(cap->bq);
+            return FALSE;
+        }
+    }
+
+    pthread_mutex_lock(&cap->lock);
+    info->started = 1;
+    pthread_mutex_unlock(&cap->lock);
+
+    result = (*cap->record)->SetRecordState(cap->record, SL_RECORDSTATE_RECORDING);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("OpenSL 录制启动失败: %d", (int) result);
+        pthread_mutex_lock(&cap->lock);
+        info->started = 0;
+        pthread_mutex_unlock(&cap->lock);
+        (*cap->bq)->Clear(cap->bq);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static int jsound_captureStop(LineInfo* info) {
+    CaptureInfo* cap = &info->capture;
+    pthread_mutex_lock(&cap->lock);
+    info->started = 0;
+    pthread_mutex_unlock(&cap->lock);
+
+    SLresult result = (*cap->record)->SetRecordState(cap->record, SL_RECORDSTATE_STOPPED);
+    SLresult clearResult = (*cap->bq)->Clear(cap->bq);
+    if (result != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("OpenSL 录制停止失败: %d", (int) result);
+    }
+    if (clearResult != SL_RESULT_SUCCESS) {
+        JSOUND_LOGE("OpenSL 录制队列清空失败: %d", (int) clearResult);
+    }
+    return result == SL_RESULT_SUCCESS ? TRUE : FALSE;
+}
+
+static int jsound_captureAvailable(LineInfo* info) {
+    CaptureInfo* cap = &info->capture;
+    pthread_mutex_lock(&cap->lock);
+    int available = cap->ringSize;
+    pthread_mutex_unlock(&cap->lock);
+    return available;
+}
+
+static void jsound_captureClose(LineInfo* info) {
+    CaptureInfo* cap = &info->capture;
+    pthread_mutex_lock(&cap->lock);
+    info->started = 0;
+    pthread_mutex_unlock(&cap->lock);
+    if (cap->record != NULL) {
+        (*cap->record)->SetRecordState(cap->record, SL_RECORDSTATE_STOPPED);
+    }
+    if (cap->bq != NULL) {
+        (*cap->bq)->Clear(cap->bq);
+    }
+    jsound_captureRelease(cap);
 }
 
 INT32 DAUDIO_GetDirectAudioDeviceCount() {
@@ -333,19 +582,20 @@ INT32 DAUDIO_GetDirectAudioDeviceDescription(INT32 mixerIndex, DirectAudioDevice
 }
 
 void DAUDIO_GetFormats(INT32 mixerIndex, INT32 deviceID, int isSource, void* creator) {
-    /* OpenAL 原生接受的格式集合：16-bit signed / 8-bit unsigned，单双声道，
-     * 采样率由 OpenAL Soft 混音器重采样，无需穷举设备能力 */
+    /* 播放：OpenAL 原生格式 16-bit signed / 8-bit unsigned；
+     * 录制：仅支持 16-bit signed little-endian。单双声道，采样率由后端重采样 */
     static const int rates[] = {8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000};
     static const int rateCount = (int) (sizeof(rates) / sizeof(rates[0]));
     (void) mixerIndex;
     (void) deviceID;
-    (void) isSource;
     for (int rateIndex = 0; rateIndex < rateCount; rateIndex++) {
         for (int channels = 1; channels <= 2; channels++) {
             DAUDIO_AddAudioFormat(creator, 16, 0, channels, (float) rates[rateIndex],
                                   DAUDIO_PCM, TRUE /* signed */, FALSE /* little endian */);
-            DAUDIO_AddAudioFormat(creator, 8, 0, channels, (float) rates[rateIndex],
-                                  DAUDIO_PCM, FALSE /* unsigned */, FALSE);
+            if (isSource) {
+                DAUDIO_AddAudioFormat(creator, 8, 0, channels, (float) rates[rateIndex],
+                                      DAUDIO_PCM, FALSE /* unsigned */, FALSE);
+            }
         }
     }
 }
@@ -356,11 +606,29 @@ void* DAUDIO_Open(INT32 mixerIndex, INT32 deviceID, int isSource,
                   int isSigned, int isBigEndian, int bufferSizeInBytes) {
     (void) mixerIndex;
     (void) deviceID;
-    (void) isSigned;
-    (void) isBigEndian;
-    if (encoding != DAUDIO_PCM || frameSize <= 0 || (channels != 1 && channels != 2)) {
+    if (encoding != DAUDIO_PCM || sampleRate <= 0.0f || frameSize <= 0 || (channels != 1 && channels != 2)) {
         return NULL;
     }
+    if (!isSource) {
+        if (sampleSizeInBits != 16 || !isSigned || isBigEndian || frameSize != channels * 2) {
+            JSOUND_LOGW("录制仅支持 16-bit signed little-endian 单/双声道，拒绝 %d-bit signed=%d bigEndian=%d frameSize=%d",
+                        sampleSizeInBits, isSigned, isBigEndian, frameSize);
+            return NULL;
+        }
+        LineInfo* info = (LineInfo*) calloc(1, sizeof(LineInfo));
+        if (info == NULL) {
+            return NULL;
+        }
+        info->isSource = 0;
+        info->frameSize = frameSize;
+        info->sampleRate = (int) (sampleRate + 0.5f);
+        if (!jsound_captureOpen(info, channels, bufferSizeInBytes)) {
+            free(info);
+            return NULL;
+        }
+        return info;
+    }
+
     JsoundCtxGuard guard;
     if (!jsound_ctxEnter(&guard)) {
         return NULL;
@@ -370,79 +638,64 @@ void* DAUDIO_Open(INT32 mixerIndex, INT32 deviceID, int isSource,
         jsound_ctxLeave(&guard);
         return NULL;
     }
-    info->isSource = isSource;
+    info->isSource = 1;
     info->frameSize = frameSize;
     info->sampleRate = (int) (sampleRate + 0.5f);
     info->alFormat = jsound_alFormat(sampleSizeInBits, channels);
-
-    if (isSource) {
-        if (info->alFormat == JSOUND_AL_NONE) {
-            free(info);
-            jsound_ctxLeave(&guard);
-            return NULL;
-        }
-        p_alGenSources(1, &info->source);
-        p_alGenBuffers(PLAYBACK_BUFFERS, info->buffers);
-        info->chunkBytes = frameSize * (int) (info->sampleRate * CHUNK_MS / 1000.0f);
-        if (info->chunkBytes < frameSize) {
-            info->chunkBytes = frameSize;
-        }
-        info->capacityBytes = info->chunkBytes * PLAYBACK_BUFFERS;
-    } else {
-        if (info->alFormat == JSOUND_AL_NONE) {
-            free(info);
-            jsound_ctxLeave(&guard);
-            return NULL;
-        }
-        int frames = bufferSizeInBytes / frameSize;
-        int minFrames = info->sampleRate / 10;
-        if (frames < minFrames) {
-            frames = minFrames;
-        }
-        if (frames > info->sampleRate) {
-            frames = info->sampleRate;
-        }
-        info->capture = p_alcCaptureOpenDevice(NULL, (ALCuint) info->sampleRate, info->alFormat, (ALCsizei) frames);
-        if (info->capture == NULL) {
-            JSOUND_LOGW("alcCaptureOpenDevice 失败（%d Hz, %d bit, %d ch）", info->sampleRate, sampleSizeInBits, channels);
-            free(info);
-            jsound_ctxLeave(&guard);
-            return NULL;
-        }
-        info->captureCapacityBytes = frames * frameSize;
+    if (info->alFormat == JSOUND_AL_NONE) {
+        free(info);
+        jsound_ctxLeave(&guard);
+        return NULL;
     }
+    p_alGenSources(1, &info->source);
+    p_alGenBuffers(PLAYBACK_BUFFERS, info->buffers);
+    if (!jsound_alCheck("alGenSources/alGenBuffers") || info->source == 0 || info->buffers[0] == 0) {
+        JSOUND_LOGE("创建 OpenAL source/buffer 失败");
+        if (info->source != 0) {
+            p_alDeleteSources(1, &info->source);
+        }
+        if (info->buffers[0] != 0) {
+            p_alDeleteBuffers(PLAYBACK_BUFFERS, info->buffers);
+        }
+        free(info);
+        jsound_ctxLeave(&guard);
+        return NULL;
+    }
+    info->chunkBytes = frameSize * (int) (info->sampleRate * CHUNK_MS / 1000.0f);
+    if (info->chunkBytes < frameSize) {
+        info->chunkBytes = frameSize;
+    }
+    info->capacityBytes = info->chunkBytes * PLAYBACK_BUFFERS;
     jsound_ctxLeave(&guard);
     return info;
 }
 
 int DAUDIO_Start(void* id, int isSource) {
     LineInfo* info = (LineInfo*) id;
+    if (!isSource) {
+        return jsound_captureStart(info);
+    }
     JsoundCtxGuard guard;
     if (!jsound_ctxEnter(&guard)) {
         return FALSE;
     }
-    if (isSource) {
-        info->started = 1;
-        jsound_ensurePlaying(info);
-    } else {
-        p_alcCaptureStart(info->capture);
-    }
+    info->started = 1;
+    jsound_ensurePlaying(info);
     jsound_ctxLeave(&guard);
     return TRUE;
 }
 
 int DAUDIO_Stop(void* id, int isSource) {
     LineInfo* info = (LineInfo*) id;
+    if (!isSource) {
+        return jsound_captureStop(info);
+    }
     JsoundCtxGuard guard;
     if (!jsound_ctxEnter(&guard)) {
         return FALSE;
     }
-    if (isSource) {
-        info->started = 0;
-        jsound_dropQueued(info);
-    } else {
-        p_alcCaptureStop(info->capture);
-    }
+    info->started = 0;
+    jsound_dropQueued(info);
     jsound_ctxLeave(&guard);
     return TRUE;
 }
@@ -456,20 +709,22 @@ void DAUDIO_Close(void* id, int isSource) {
         JsoundCtxGuard guard;
         if (jsound_ctxEnter(&guard)) {
             p_alSourcei(info->source, JSOUND_AL_BUFFER, JSOUND_AL_NONE);
+            jsound_alCheck("alSourcei(AL_BUFFER)");
             p_alDeleteBuffers(PLAYBACK_BUFFERS, info->buffers);
+            jsound_alCheck("alDeleteBuffers");
             p_alDeleteSources(1, &info->source);
+            jsound_alCheck("alDeleteSources");
             jsound_ctxLeave(&guard);
         }
-    } else if (info->capture != NULL) {
-        p_alcCaptureStop(info->capture);
-        p_alcCaptureCloseDevice(info->capture);
+    } else {
+        jsound_captureClose(info);
     }
     free(info);
 }
 
 int DAUDIO_Write(void* id, char* data, int byteSize) {
     LineInfo* info = (LineInfo*) id;
-    if (byteSize <= 0 || info->frameSize <= 0) {
+    if (info == NULL || !info->isSource || byteSize <= 0 || info->frameSize <= 0) {
         return -1;
     }
     JsoundCtxGuard guard;
@@ -477,16 +732,12 @@ int DAUDIO_Write(void* id, char* data, int byteSize) {
         return -1;
     }
     int written = 0;
+    int error = 0;
     while (written < byteSize) {
         jsound_reclaim(info);
         if (info->queuedCount >= PLAYBACK_BUFFERS) {
-            if (!info->started) {
-                /* 未启动且环形已满：返回已写字节，避免与 Java 侧 stop() 互等 */
-                break;
-            }
-            /* 播放中：等待设备消化出空闲块（等同 ALSA 阻塞 writei） */
-            jsound_msleep(4);
-            continue;
+            /* 队列满时返回已写字节；Java 层会等待后重试，避免持有 lockNative 时无限睡眠 */
+            break;
         }
         int n = byteSize - written;
         if (n > info->chunkBytes) {
@@ -494,46 +745,60 @@ int DAUDIO_Write(void* id, char* data, int byteSize) {
         }
         int idx = (info->ringHead + info->queuedCount) % PLAYBACK_BUFFERS;
         p_alBufferData(info->buffers[idx], info->alFormat, data + written, (ALsizei) n, (ALsizei) info->sampleRate);
+        if (!jsound_alCheck("alBufferData")) {
+            error = 1;
+            break;
+        }
         p_alSourceQueueBuffers(info->source, 1, &info->buffers[idx]);
+        if (!jsound_alCheck("alSourceQueueBuffers")) {
+            error = 1;
+            break;
+        }
         info->bufferLens[idx] = n;
         info->queuedCount++;
         written += n;
-        jsound_ensurePlaying(info);
+        if (!jsound_ensurePlaying(info)) {
+            error = 1;
+            break;
+        }
     }
     jsound_ctxLeave(&guard);
-    return written;
+    return error ? -1 : written;
 }
 
 int DAUDIO_Read(void* id, char* data, int byteSize) {
     LineInfo* info = (LineInfo*) id;
-    if (byteSize <= 0 || info->frameSize <= 0) {
+    if (info == NULL || info->isSource || byteSize <= 0 || info->frameSize <= 0) {
         return -1;
     }
-    int read = 0;
-    while (read < byteSize) {
-        ALCint available = 0;
-        p_alcGetIntegerv(info->capture, JSOUND_ALC_CAPTURE_SAMPLES, 1, &available);
-        if (available <= 0) {
-            if (!info->started) {
-                break;
-            }
-            /* 等待采集数据（等同 ALSA 阻塞 readi，采集运行中数据持续到达） */
-            jsound_msleep(4);
-            continue;
+    CaptureInfo* cap = &info->capture;
+    pthread_mutex_lock(&cap->lock);
+    int n = byteSize < cap->ringSize ? byteSize : cap->ringSize;
+    n = (n / info->frameSize) * info->frameSize;
+    if (n > 0) {
+        int first = cap->ringCapacity - cap->ringRead;
+        if (first > n) {
+            first = n;
         }
-        int frames = (byteSize - read) / info->frameSize;
-        if (frames > available) {
-            frames = (int) available;
+        memcpy(data, cap->ring + cap->ringRead, (size_t) first);
+        if (n > first) {
+            memcpy(data + first, cap->ring, (size_t) (n - first));
         }
-        p_alcCaptureSamples(info->capture, data + read, (ALCsizei) frames);
-        read += frames * info->frameSize;
+        cap->ringRead = (cap->ringRead + n) % cap->ringCapacity;
+        cap->ringSize -= n;
     }
-    return read;
+    pthread_mutex_unlock(&cap->lock);
+    return n;
 }
 
 int DAUDIO_GetBufferSize(void* id, int isSource) {
     LineInfo* info = (LineInfo*) id;
-    return isSource ? info->capacityBytes : info->captureCapacityBytes;
+    if (isSource) {
+        return info->capacityBytes;
+    }
+    /* 环形缓冲可以更长，但向 Java 层报告 100ms 的周期，降低 TargetDataLine.read 的轮询延迟 */
+    int periodBytes = info->frameSize * (info->sampleRate / 10);
+    return info->capture.ringCapacity < periodBytes ? info->capture.ringCapacity : periodBytes;
 }
 
 int DAUDIO_StillDraining(void* id, int isSource) {
@@ -562,17 +827,12 @@ int DAUDIO_Flush(void* id, int isSource) {
         jsound_ctxLeave(&guard);
     } else {
         /* 丢弃已采集未读的样本 */
-        ALCint available = 0;
-        p_alcGetIntegerv(info->capture, JSOUND_ALC_CAPTURE_SAMPLES, 1, &available);
-        while (available > 0) {
-            char scratch[4096];
-            int frames = (int) (sizeof(scratch) / info->frameSize);
-            if (frames > available) {
-                frames = (int) available;
-            }
-            p_alcCaptureSamples(info->capture, scratch, (ALCsizei) frames);
-            available -= frames;
-        }
+        CaptureInfo* cap = &info->capture;
+        pthread_mutex_lock(&cap->lock);
+        cap->ringRead = 0;
+        cap->ringWrite = 0;
+        cap->ringSize = 0;
+        pthread_mutex_unlock(&cap->lock);
     }
     return TRUE;
 }
@@ -594,9 +854,7 @@ int DAUDIO_GetAvailable(void* id, int isSource) {
         jsound_ctxLeave(&guard);
         return available;
     }
-    ALCint available = 0;
-    p_alcGetIntegerv(info->capture, JSOUND_ALC_CAPTURE_SAMPLES, 1, &available);
-    return (int) available * info->frameSize;
+    return jsound_captureAvailable(info);
 }
 
 INT64 DAUDIO_GetBytePosition(void* id, int isSource, INT64 javaBytePos) {
