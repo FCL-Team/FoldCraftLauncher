@@ -29,6 +29,7 @@ import com.tungsten.fclcore.util.io.IOUtils;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.net.URL;
 import java.net.URLConnection;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
@@ -37,6 +38,8 @@ import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -46,6 +49,8 @@ import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BiFunction;
 import java.util.logging.Level;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -54,6 +59,7 @@ public class CacheRepository {
     private Path commonDirectory;
     private Path cacheDirectory;
     private Path indexFile;
+    private FileTime indexFileLastModified;
     private Map<String, ETagItem> index;
     private final Map<String, Storage> storages = new ConcurrentHashMap<>();
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
@@ -70,16 +76,21 @@ public class CacheRepository {
             }
 
             if (Files.isRegularFile(indexFile)) {
+                FileTime lastModified = Files.getLastModifiedTime(indexFile);
                 ETagIndex raw = JsonUtils.GSON.fromJson(FileUtils.readText(indexFile), ETagIndex.class);
                 if (raw == null)
                     index = new HashMap<>();
                 else
                     index = joinETagIndexes(raw.eTag);
-            } else
+                indexFileLastModified = lastModified;
+            } else {
                 index = new HashMap<>();
+                indexFileLastModified = null;
+            }
         } catch (Exception e) {
             LOG.log(Level.WARNING, "Unable to read index file", e);
             index = new HashMap<>();
+            indexFileLastModified = null;
         } finally {
             lock.writeLock().unlock();
         }
@@ -157,15 +168,28 @@ public class CacheRepository {
     }
 
     public Path getCachedRemoteFile(URLConnection conn) throws IOException {
-        String url = conn.getURL().toString();
+        return getCachedRemoteFile(conn.getURL(), false);
+    }
+
+    /**
+     * Returns the cached file for the URL.
+     *
+     * @param url the remote URL
+     * @param checkExpires whether to reject expired entries
+     * @throws IOException if the entry is missing, invalid, unreadable, or expired when checked
+     */
+    public Path getCachedRemoteFile(URL url, boolean checkExpires) throws IOException {
+        String key = url.toString();
         lock.readLock().lock();
         ETagItem eTagItem;
         try {
-            eTagItem = index.get(url);
+            eTagItem = index.get(key);
         } finally {
             lock.readLock().unlock();
         }
         if (eTagItem == null) throw new IOException("Cannot find the URL");
+        if (checkExpires && System.currentTimeMillis() > eTagItem.expires)
+            throw new CacheExpiredException(eTagItem.expires);
         if (StringUtils.isBlank(eTagItem.hash) || !fileExists(SHA1, eTagItem.hash)) throw new FileNotFoundException();
         Path file = getFile(SHA1, eTagItem.hash);
         if (Files.getLastModifiedTime(file).toMillis() != eTagItem.localLastModified) {
@@ -181,11 +205,18 @@ public class CacheRepository {
     }
 
     public void removeRemoteEntry(String url) {
-        lock.readLock().lock();
+        lock.writeLock().lock();
         try {
             index.remove(url);
+            if (indexFile != null && Files.isRegularFile(indexFile)) {
+                try {
+                    saveETagIndex();
+                } catch (IOException e) {
+                    LOG.log(Level.WARNING, "Unable to save index file", e);
+                }
+            }
         } finally {
-            lock.readLock().unlock();
+            lock.writeLock().unlock();
         }
     }
 
@@ -199,10 +230,10 @@ public class CacheRepository {
             lock.readLock().unlock();
         }
         if (eTagItem == null) return;
-        if (eTagItem.eTag != null)
+        if (StringUtils.isNotBlank(eTagItem.eTag))
             conn.setRequestProperty("If-None-Match", eTagItem.eTag);
-        // if (eTagItem.getRemoteLastModified() != null)
-        //     conn.setRequestProperty("If-Modified-Since", eTagItem.getRemoteLastModified());
+        else if (StringUtils.isNotBlank(eTagItem.remoteLastModified))
+            conn.setRequestProperty("If-Modified-Since", eTagItem.remoteLastModified);
     }
 
     public void cacheRemoteFile(Path downloaded, URLConnection conn) throws IOException {
@@ -226,21 +257,73 @@ public class CacheRepository {
         }, conn);
     }
 
+    private static final Pattern NO_STORE = Pattern.compile("(?i)(?:^|,)\\s*no-store\\s*(?:[=,]|$)");
+
+    private static final Pattern NO_CACHE = Pattern.compile("(?i)(?:^|,)\\s*no-cache\\s*(?:[=,]|$)");
+
+    private static final Pattern MAX_AGE = Pattern.compile("(?i)(?:^|,)\\s*max-age\\s*=\\s*(?<time>[0-9]+)\\s*(?:,|$)");
+
     public synchronized void cacheData(ExceptionalSupplier<CacheResult, IOException> cacheSupplier, URLConnection conn) throws IOException {
         String eTag = conn.getHeaderField("ETag");
-        if (eTag == null) return;
-        String url = conn.getURL().toString();
         String lastModified = conn.getHeaderField("Last-Modified");
+        String url = conn.getURL().toString();
+        long expires = 0L;
+        boolean freshByMaxAge = false;
+
+        expires:
+        try {
+            String cacheControl = getAllHeaderValues(conn, "Cache-Control");
+            if (StringUtils.isNotBlank(cacheControl)) {
+                if (NO_STORE.matcher(cacheControl).find())
+                    return;
+
+                if (NO_CACHE.matcher(cacheControl).find())
+                    break expires;
+
+                Matcher matcher = MAX_AGE.matcher(cacheControl);
+                if (matcher.find()) {
+                    long seconds = Long.parseLong(matcher.group("time"));
+                    expires = Instant.now().plusSeconds(seconds).toEpochMilli();
+                    freshByMaxAge = seconds > 0;
+                    break expires;
+                }
+            }
+
+            String expiresHeader = conn.getHeaderField("Expires");
+            if (StringUtils.isNotBlank(expiresHeader)) {
+                expires = ZonedDateTime.parse(expiresHeader.trim(), DateTimeFormatter.RFC_1123_DATE_TIME)
+                        .toInstant().toEpochMilli();
+            }
+        } catch (Throwable e) {
+            LOG.log(Level.WARNING, "Failed to parse expires time", e);
+        }
+
+        if (!freshByMaxAge && StringUtils.isBlank(eTag) && StringUtils.isBlank(lastModified))
+            return;
+
         CacheResult cacheResult = cacheSupplier.get();
-        ETagItem eTagItem = new ETagItem(url, eTag, cacheResult.hash, Files.getLastModifiedTime(cacheResult.cachedFile).toMillis(), lastModified);
+        ETagItem eTagItem = new ETagItem(url, eTag, cacheResult.hash, Files.getLastModifiedTime(cacheResult.cachedFile).toMillis(), lastModified, expires);
         Lock writeLock = lock.writeLock();
         writeLock.lock();
         try {
-            index.compute(eTagItem.url, updateEntity(eTagItem));
+            index.compute(eTagItem.url, updateEntity(eTagItem, true));
             saveETagIndex();
         } finally {
             writeLock.unlock();
         }
+    }
+
+    private static String getAllHeaderValues(URLConnection conn, String name) {
+        Map<String, List<String>> headers = conn.getHeaderFields();
+        if (headers == null)
+            return null;
+
+        List<String> values = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name) && entry.getValue() != null)
+                values.addAll(entry.getValue());
+        }
+        return values.isEmpty() ? null : String.join(",", values);
     }
 
     private static class CacheResult {
@@ -253,16 +336,18 @@ public class CacheRepository {
         }
     }
 
-    private BiFunction<String, ETagItem, ETagItem> updateEntity(ETagItem newItem) {
+    private BiFunction<String, ETagItem, ETagItem> updateEntity(ETagItem newItem, boolean force) {
         return (key, oldItem) -> {
             if (oldItem == null) {
                 return newItem;
-            } else if (oldItem.compareTo(newItem) < 0) {
-                Path cached = getFile(SHA1, oldItem.hash);
-                try {
-                    Files.deleteIfExists(cached);
-                } catch (IOException e) {
-                    LOG.log(Level.WARNING, "Cannot delete old file");
+            } else if (force || oldItem.compareTo(newItem) < 0) {
+                if (oldItem.hash != null && !oldItem.hash.equalsIgnoreCase(newItem.hash)) {
+                    Path cached = getFile(SHA1, oldItem.hash);
+                    try {
+                        Files.deleteIfExists(cached);
+                    } catch (IOException e) {
+                        LOG.log(Level.WARNING, "Cannot delete old file");
+                    }
                 }
                 return newItem;
             } else {
@@ -279,7 +364,7 @@ public class CacheRepository {
                 .reduce(Stream.empty(), Stream::concat);
 
         stream.forEach(eTag -> {
-            eTags.compute(eTag.url, updateEntity(eTag));
+            eTags.compute(eTag.url, updateEntity(eTag, false));
         });
 
         return eTags;
@@ -289,8 +374,12 @@ public class CacheRepository {
         try (FileChannel channel = FileChannel.open(indexFile, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
             FileLock lock = channel.lock();
             try {
-                ETagIndex indexOnDisk = JsonUtils.fromMaybeMalformedJson(new String(IOUtils.readFullyWithoutClosing(Channels.newInputStream(channel)), UTF_8), ETagIndex.class);
-                Map<String, ETagItem> newIndex = joinETagIndexes(indexOnDisk == null ? null : indexOnDisk.eTag, index.values());
+                FileTime lastModified = Lang.ignoringException(() -> Files.getLastModifiedTime(indexFile));
+                Map<String, ETagItem> newIndex = index;
+                if (lastModified != null && (indexFileLastModified == null || indexFileLastModified.compareTo(lastModified) < 0)) {
+                    ETagIndex indexOnDisk = JsonUtils.fromMaybeMalformedJson(new String(IOUtils.readFullyWithoutClosing(Channels.newInputStream(channel)), UTF_8), ETagIndex.class);
+                    newIndex = joinETagIndexes(index.values(), indexOnDisk == null ? null : indexOnDisk.eTag);
+                }
                 channel.truncate(0);
                 ByteBuffer writeTo = ByteBuffer.wrap(JsonUtils.GSON.toJson(new ETagIndex(newIndex.values())).getBytes(UTF_8));
                 while (writeTo.hasRemaining()) {
@@ -299,6 +388,7 @@ public class CacheRepository {
                     }
                 }
                 this.index = newIndex;
+                this.indexFileLastModified = Files.getLastModifiedTime(indexFile);
             } finally {
                 lock.release();
             }
@@ -325,20 +415,22 @@ public class CacheRepository {
         private final long localLastModified;
         @SerializedName("remote")
         private final String remoteLastModified;
+        private final long expires;
 
         /**
          * For Gson.
          */
         public ETagItem() {
-            this(null, null, null, 0, null);
+            this(null, null, null, 0, null, 0);
         }
 
-        public ETagItem(String url, String eTag, String hash, long localLastModified, String remoteLastModified) {
+        public ETagItem(String url, String eTag, String hash, long localLastModified, String remoteLastModified, long expires) {
             this.url = url;
             this.eTag = eTag;
             this.hash = hash;
             this.localLastModified = localLastModified;
             this.remoteLastModified = remoteLastModified;
+            this.expires = expires;
         }
 
         public int compareTo(ETagItem other) {
@@ -359,6 +451,7 @@ public class CacheRepository {
             if (o == null || getClass() != o.getClass()) return false;
             ETagItem eTagItem = (ETagItem) o;
             return localLastModified == eTagItem.localLastModified &&
+                    expires == eTagItem.expires &&
                     Objects.equals(url, eTagItem.url) &&
                     Objects.equals(eTag, eTagItem.eTag) &&
                     Objects.equals(hash, eTagItem.hash) &&
@@ -367,7 +460,7 @@ public class CacheRepository {
 
         @Override
         public int hashCode() {
-            return Objects.hash(url, eTag, hash, localLastModified, remoteLastModified);
+            return Objects.hash(url, eTag, hash, localLastModified, remoteLastModified, expires);
         }
     }
 
@@ -450,6 +543,23 @@ public class CacheRepository {
 
     public static void setInstance(CacheRepository instance) {
         CacheRepository.instance = instance;
+    }
+
+    public static class CacheExpiredException extends IOException {
+        private final long expires;
+
+        public CacheExpiredException(long expires) {
+            this.expires = expires;
+        }
+
+        public CacheExpiredException(String message, long expires) {
+            super(message);
+            this.expires = expires;
+        }
+
+        public long getExpires() {
+            return expires;
+        }
     }
 
     public static final String SHA1 = "SHA-1";
