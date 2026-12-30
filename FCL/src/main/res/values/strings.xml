@@ -750,7 +750,16 @@
     <string name="download_ready_to_install">Downloaded · tap to install</string>
     <string name="mods_already_installed">Mod already installed</string>
     <string name="mods_installed_skipped_note">%1$d mods already installed and skipped</string>
-    <string name="mods_dependency_resolving">Resolving required dependencies…</string>
+    <string name="mods_dependency_resolving">Resolving dependencies…</string>
+    <string name="mods_download_mode_title">Choose what to download</string>
+    <string name="mods_download_only_selected">Only this mod</string>
+    <string name="mods_download_with_dependencies">This mod and its dependencies</string>
+    <string name="mods_dependency_select_title">Select pre-mods</string>
+    <string name="mods_dependency_select_hint">Required pre-mods are downloaded automatically; select optional ones as needed</string>
+    <string name="mods_dependency_required_group">Required pre-mods (auto-downloaded)</string>
+    <string name="mods_dependency_optional_group">Optional pre-mods</string>
+    <string name="mods_dependency_auto_required">Required dependencies included</string>
+    <string name="mods_dependency_resolve_failed">Failed to resolve dependencies, please retry</string>
     <string name="download_manager">Download Manager</string>
     <string name="game_service_channel">Game running</string>
     <string name="game_service_notification_title">Game running</string>

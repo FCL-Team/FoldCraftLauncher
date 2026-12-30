@@ -1036,10 +1036,9 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
     }
 
     /**
-     * 一键下载：后台解析该模组的全部 REQUIRED 前置闭包（含传递依赖、防循环），
-     * 解析完成后主模组与所有前置一起加入下载队列；
-     * 不弹命名对话框，直接使用原始文件名；解析失败的前置跳过并提示数量。
-     * 本地 mods 目录已安装的模组（含本体）通过当前下载源的反查接口去重跳过。
+     * 带上前置下载：后台解析必需前置闭包与可选前置，解析完成后由用户在对话框中选择；
+     * 确认后本体、必需前置与所选项及随附必需前置一起入队，取消或关闭不下载。
+     * 不弹命名对话框，直接使用原始文件名；本地已安装的模组通过当前下载源的反查接口跳过。
      */
     public void downloadWithDependencies(Context context, Profile profile, @Nullable String version, RemoteMod.Version file, String subdirectoryName) {
         if (version == null) version = profile.getSelectedVersion();
@@ -1047,30 +1046,73 @@ public class DownloadPage extends FCLPage implements View.OnClickListener {
         Path modsDirectory = runDirectory.resolve(subdirectoryName);
         ModManager modManager = profile.getRepository().getModManager(version);
 
-        Toast.makeText(context, context.getString(R.string.mods_dependency_resolving), Toast.LENGTH_SHORT).show();
-
         // 本体已安装时跳过本体，前置仍会安装
         String targetVersion = version;
-        Task.supplyAsync(() -> ModDependenciesResolver.resolve(file, modsDirectory,
-                file.self().getType().getRemoteModRepository(), targetLoaders(profile, targetVersion)))
+        DependencySelectionDialog dialog = new DependencySelectionDialog(context);
+        TaskExecutor executor = Task.supplyAsync(() -> ModDependenciesResolver.resolveSelectable(file, modsDirectory,
+                        file.self().getType().getRemoteModRepository(), targetLoaders(profile, targetVersion)))
                 .whenComplete(Schedulers.androidUIThread(), (result, exception) -> {
-                    if (exception != null || result == null)
+                    if (exception instanceof CancellationException)
                         return;
-                    if (!result.rootInstalled()) {
-                        submitModDownload(context, file.file().filename(), file, modsDirectory, modManager);
+                    if (!dialog.isShowing())
+                        return;
+                    if (exception != null || result == null) {
+                        dialog.dismiss();
+                        Toast.makeText(context, context.getString(R.string.mods_dependency_resolve_failed), Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if (result.requiredDependencies().isEmpty() && result.optionalDependencies().isEmpty()) {
+                        dialog.dismiss();
+                        submitResolvedDependencies(context, file, result, List.of(), modsDirectory, modManager);
                     } else {
-                        Toast.makeText(context, context.getString(R.string.mods_already_installed), Toast.LENGTH_SHORT).show();
+                        dialog.showResult(result, selected ->
+                                submitResolvedDependencies(context, file, result, selected, modsDirectory, modManager));
                     }
-                    for (ModDependenciesResolver.ResolvedDependency dep : result.dependencies()) {
-                        submitModDownload(context, dep.version().file().filename(), dep.version(), modsDirectory, modManager);
-                    }
-                    if (result.installedSkipped() > 0) {
-                        Toast.makeText(context, context.getString(R.string.mods_installed_skipped_note, result.installedSkipped()), Toast.LENGTH_SHORT).show();
-                    }
-                    if (!result.failedTitles().isEmpty()) {
-                        Toast.makeText(context, context.getString(R.string.mods_dependency_skipped_note, result.failedTitles().size()), Toast.LENGTH_SHORT).show();
-                    }
-                }).start();
+                }).executor();
+        dialog.setOnDismissListener(d -> executor.cancel());
+        dialog.showParsing();
+        dialog.show();
+        executor.start();
+    }
+
+    /** 提交已解析的模组下载：本体（未安装时）、必需前置与所选可选前置及其随附必需前置，按文件名去重 */
+    private void submitResolvedDependencies(Context context, RemoteMod.Version root,
+                                            ModDependenciesResolver.SelectableResult result,
+                                            List<ModDependenciesResolver.OptionalDependency> selectedOptional,
+                                            Path modsDirectory, ModManager modManager) {
+        List<RemoteMod.Version> toSubmit = new ArrayList<>();
+        Set<String> queued = new HashSet<>();
+        if (!result.rootInstalled() && queued.add(root.file().filename())) {
+            toSubmit.add(root);
+        }
+        for (ModDependenciesResolver.ResolvedDependency dependency : result.requiredDependencies()) {
+            if (queued.add(dependency.version().file().filename())) {
+                toSubmit.add(dependency.version());
+            }
+        }
+        for (ModDependenciesResolver.OptionalDependency optional : selectedOptional) {
+            RemoteMod.Version version = optional.dependency().version();
+            if (queued.add(version.file().filename())) {
+                toSubmit.add(version);
+            }
+            for (ModDependenciesResolver.ResolvedDependency dependency : optional.requiredDependencies()) {
+                if (queued.add(dependency.version().file().filename())) {
+                    toSubmit.add(dependency.version());
+                }
+            }
+        }
+        for (RemoteMod.Version version : toSubmit) {
+            submitModDownload(context, version.file().filename(), version, modsDirectory, modManager);
+        }
+        if (result.rootInstalled()) {
+            Toast.makeText(context, context.getString(R.string.mods_already_installed), Toast.LENGTH_SHORT).show();
+        }
+        if (result.installedSkipped() > 0) {
+            Toast.makeText(context, context.getString(R.string.mods_installed_skipped_note, result.installedSkipped()), Toast.LENGTH_SHORT).show();
+        }
+        if (!result.failedTitles().isEmpty()) {
+            Toast.makeText(context, context.getString(R.string.mods_dependency_skipped_note, result.failedTitles().size()), Toast.LENGTH_SHORT).show();
+        }
     }
 
     /** 提交单个模组文件到下载队列：队列标题与保存文件均使用原始文件名；成功完成后刷新安装状态 */

@@ -673,6 +673,15 @@
     <string name="mods_already_installed">该模组已安装，无需重复下载</string>
     <string name="mods_installed_skipped_note">%1$d 个前置模组本地已安装，已跳过</string>
     <string name="mods_dependency_resolving">正在解析前置模组…</string>
+    <string name="mods_download_mode_title">选择下载内容</string>
+    <string name="mods_download_only_selected">仅下载该模组</string>
+    <string name="mods_download_with_dependencies">下载该模组及其前置模组</string>
+    <string name="mods_dependency_select_title">选择前置模组</string>
+    <string name="mods_dependency_select_hint">必需前置会自动下载，可按需勾选可选前置</string>
+    <string name="mods_dependency_required_group">必需前置（自动下载）</string>
+    <string name="mods_dependency_optional_group">可选前置</string>
+    <string name="mods_dependency_auto_required">随附的必需前置</string>
+    <string name="mods_dependency_resolve_failed">前置解析失败，请重试</string>
     <string name="download_manager">下载管理</string>
     <string name="game_service_channel">游戏运行</string>
     <string name="game_service_notification_title">游戏运行中</string>
