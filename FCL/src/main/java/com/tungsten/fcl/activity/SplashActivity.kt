@@ -269,6 +269,17 @@ class SplashActivity : FCLActivity() {
             java21 = RuntimeUtils.isLatest(FCLPath.JAVA_21_PATH, "/assets/app_runtime/java/jre21")
             java25 = RuntimeUtils.isLatest(FCLPath.JAVA_25_PATH, "/assets/app_runtime/java/jre25")
             jna = RuntimeUtils.isLatest(FCLPath.JNA_PATH, "/assets/app_runtime/jna")
+            // JRE 版本未变化时不会重装，仍需同步 APK 中已更新的 native 库
+            runCatching {
+                listOf(
+                    FCLPath.JAVA_8_PATH,
+                    FCLPath.JAVA_17_PATH,
+                    FCLPath.JAVA_21_PATH,
+                    FCLPath.JAVA_25_PATH
+                ).forEach { RuntimeUtils.syncJavaNativeLibraries(this, it) }
+            }.onFailure {
+                Logging.LOG.log(Level.WARNING, "Failed to sync Java native libraries", it)
+            }
             val resolvFile = File(FCLPath.JAVA_PATH, "resolv.conf")
             val servers = buildSet {
                 getSystemDnsServerAddresses()

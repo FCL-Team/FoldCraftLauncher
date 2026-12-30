@@ -19,6 +19,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
@@ -229,17 +231,38 @@ public class RuntimeUtils {
         if (FCLauncher.isJDK8(javaPath) && ftIn.exists()) {
             ftIn.renameTo(ftOut);
         }
-        File fileLib = new File(dest, libFolder + "/libawt_xawt.so");
-        fileLib.delete();
-        FileUtils.copyFile(new File(context.getApplicationInfo().nativeLibraryDir, "libawt_xawt.so"), fileLib);
-        // 补装 libjsound.so：jre17/21/25 资产原生缺失该库，jre8 自带的 ALSA 版在
-        // Android 上无后端，统一替换为 OpenAL 后端的原生 Java Sound 实现
-        File jsound = new File(context.getApplicationInfo().nativeLibraryDir, "libjsound.so");
-        if (jsound.exists()) {
-            File jsoundDest = new File(dest, libFolder + "/libjsound.so");
-            jsoundDest.delete();
-            FileUtils.copyFile(jsound, jsoundDest);
+        syncJavaNativeLibraries(context, javaPath);
+    }
+
+    /**
+     * 将 APK 中的 native 库同步到已安装的 Java 运行时。
+     */
+    public static void syncJavaNativeLibraries(Context context, String javaPath) throws IOException {
+        File dest = new File(javaPath);
+        if (!dest.isDirectory()) {
+            return;
         }
+        String libFolder = FCLauncher.getJavaLibDir(javaPath);
+        if (FCLauncher.isJDK8(javaPath)) {
+            libFolder = "/jre" + libFolder;
+        }
+        syncNativeLibrary(context, "libawt_xawt.so", new File(dest, libFolder + "/libawt_xawt.so"));
+        // jre17/21/25 资产原生缺失该库，jre8 自带的 ALSA 版在 Android 上无后端，
+        // 统一替换为 OpenAL 播放、OpenSL ES 录制的原生 Java Sound 实现
+        syncNativeLibrary(context, "libjsound.so", new File(dest, libFolder + "/libjsound.so"));
+    }
+
+    @SuppressWarnings("ResultOfMethodCallIgnored")
+    private static void syncNativeLibrary(Context context, String name, File dest) throws IOException {
+        File src = new File(context.getApplicationInfo().nativeLibraryDir, name);
+        if (!src.exists()) {
+            return;
+        }
+        if (dest.exists() && Arrays.equals(Files.readAllBytes(src.toPath()), Files.readAllBytes(dest.toPath()))) {
+            return;
+        }
+        dest.delete();
+        FileUtils.copyFile(src, dest);
     }
 
 }
