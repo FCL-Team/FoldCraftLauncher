@@ -52,6 +52,7 @@ import com.tungsten.fcllibrary.browser.SelectedFile;
 import com.tungsten.fcllibrary.component.dialog.FCLAlertDialog;
 import com.tungsten.fcllibrary.component.ui.FCLPage;
 import com.tungsten.fcllibrary.component.ui.PageFlows;
+import com.tungsten.fcllibrary.util.LocaleUtils;
 import com.mio.data.ModsChanged;
 import com.tungsten.fcllibrary.component.view.FCLButton;
 import com.tungsten.fcllibrary.component.view.FCLCheckBox;
@@ -868,6 +869,7 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
         private final String title;
         private final String message;
         private final ModProjectInfo projectInfo;
+        private final boolean chinese;
         private RemoteMod remoteMod;
 
         ModInfoObject(Context context, LocalModFile localModFile) {
@@ -887,6 +889,7 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
             this.message = message.toString();
 
             this.projectInfo = AddonProjectInfoRegistry.MOD.getInfo(localModFile.getId(), localModFile.getName());
+            this.chinese = LocaleUtils.isChinese(context);
         }
 
         public BooleanProperty getActive() {
@@ -898,11 +901,11 @@ public class ModListPage extends FCLPage implements ManageUI.VersionLoadable, Vi
         }
 
         /**
-         * 返回当前显示的名称：远端信息加载前为本地名称与版本，加载后为远端标题（有中文主名时带中文前缀）
+         * 返回当前显示的名称：远端信息加载前为本地名称与版本，加载后为远端标题（仅中文界面且有中文主名时带中文前缀）
          */
         String getDisplayName() {
             if (remoteMod == null) return title;
-            if (projectInfo != null) {
+            if (chinese && projectInfo != null) {
                 String name = projectInfo.mainName();
                 if (isNotBlank(name) && StringUtils.containsChinese(name))
                     return "[" + name + "]" + remoteMod.getTitle();
