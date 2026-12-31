@@ -327,6 +327,27 @@ class MenuSetting {
         const val HOTKEY_MOD_SHIFT = 1
         const val HOTKEY_MOD_CTRL = 2
         const val HOTKEY_MOD_ALT = 3
+
+        /** 触摸点击判定默认值：最短按压时长（ms） */
+        const val DEFAULT_TOUCH_CLICK_MIN_MS = 0
+
+        /** 触摸点击判定默认值：最长按压时长（ms） */
+        const val DEFAULT_TOUCH_CLICK_MAX_MS = 150
+
+        /** 触摸点击判定默认值：水平位移容差（dp） */
+        const val DEFAULT_TOUCH_CLICK_TOLERANCE_X_DP = 8
+
+        /** 触摸点击判定默认值：垂直位移容差（dp） */
+        const val DEFAULT_TOUCH_CLICK_TOLERANCE_Y_DP = 8
+
+        /** 触摸点击判定最短按压时长的可调范围（ms） */
+        val TOUCH_CLICK_MIN_MS_RANGE = 0..200
+
+        /** 触摸点击判定最长按压时长的可调范围（ms） */
+        val TOUCH_CLICK_MAX_MS_RANGE = 30..350
+
+        /** 触摸点击判定位移容差的可调范围（dp） */
+        val TOUCH_CLICK_TOLERANCE_DP_RANGE = 0..30
     }
 
     /** 指针捕获/释放切换快捷键（FCLKeycodes），0 表示未设置；配合修饰键使用 */
@@ -364,6 +385,48 @@ class MenuSetting {
         set(value) {
             if (field == value) return
             field = value
+            changed()
+        }
+
+    /** 触摸点击判定的最短按压时长（ms），用于过滤过短误触；不得大于最长按压时长 */
+    var touchClickMinMs: Int = DEFAULT_TOUCH_CLICK_MIN_MS
+        set(value) {
+            val duration = value.coerceIn(TOUCH_CLICK_MIN_MS_RANGE)
+            if (field == duration) return
+            field = duration
+            if (touchClickMaxMs < duration) {
+                touchClickMaxMs = duration
+            }
+            changed()
+        }
+
+    /** 触摸点击判定的最长按压时长（ms），超过即视为按住而非点击；不得小于最短按压时长 */
+    var touchClickMaxMs: Int = DEFAULT_TOUCH_CLICK_MAX_MS
+        set(value) {
+            val duration = value.coerceIn(TOUCH_CLICK_MAX_MS_RANGE)
+            if (field == duration) return
+            field = duration
+            if (touchClickMinMs > duration) {
+                touchClickMinMs = duration
+            }
+            changed()
+        }
+
+    /** 触摸点击判定的水平位移容差（dp） */
+    var touchClickToleranceXDp: Int = DEFAULT_TOUCH_CLICK_TOLERANCE_X_DP
+        set(value) {
+            val tolerance = value.coerceIn(TOUCH_CLICK_TOLERANCE_DP_RANGE)
+            if (field == tolerance) return
+            field = tolerance
+            changed()
+        }
+
+    /** 触摸点击判定的垂直位移容差（dp） */
+    var touchClickToleranceYDp: Int = DEFAULT_TOUCH_CLICK_TOLERANCE_Y_DP
+        set(value) {
+            val tolerance = value.coerceIn(TOUCH_CLICK_TOLERANCE_DP_RANGE)
+            if (field == tolerance) return
+            field = tolerance
             changed()
         }
 
@@ -434,6 +497,10 @@ class MenuSetting {
                 addProperty("gamepadDeadzone", src.gamepadDeadzone)
                 addProperty("controlsOpacity", src.controlsOpacity)
                 addProperty("snapAdjacentOnly", src.isSnapAdjacentOnly)
+                addProperty("touchClickMinMs", src.touchClickMinMs)
+                addProperty("touchClickMaxMs", src.touchClickMaxMs)
+                addProperty("touchClickToleranceXDp", src.touchClickToleranceXDp)
+                addProperty("touchClickToleranceYDp", src.touchClickToleranceYDp)
                 addProperty("capturePointerKey", src.capturePointerKey)
                 addProperty("capturePointerModifier", src.capturePointerModifier)
                 addProperty("imeToggleKey", src.imeToggleKey)
@@ -499,6 +566,12 @@ class MenuSetting {
                 ms.gamepadDeadzone = json["gamepadDeadzone"]?.asDouble ?: 0.2
                 ms.controlsOpacity = json["controlsOpacity"]?.asInt ?: 100
                 ms.isSnapAdjacentOnly = json["snapAdjacentOnly"]?.asBoolean ?: false
+                ms.touchClickMinMs = json["touchClickMinMs"]?.asInt ?: DEFAULT_TOUCH_CLICK_MIN_MS
+                ms.touchClickMaxMs = json["touchClickMaxMs"]?.asInt ?: DEFAULT_TOUCH_CLICK_MAX_MS
+                ms.touchClickToleranceXDp =
+                    json["touchClickToleranceXDp"]?.asInt ?: DEFAULT_TOUCH_CLICK_TOLERANCE_X_DP
+                ms.touchClickToleranceYDp =
+                    json["touchClickToleranceYDp"]?.asInt ?: DEFAULT_TOUCH_CLICK_TOLERANCE_Y_DP
                 ms.capturePointerKey = json["capturePointerKey"]?.asInt ?: FCLKeycodes.KEY_F8
                 ms.capturePointerModifier = json["capturePointerModifier"]?.asInt ?: HOTKEY_MOD_NONE
                 ms.imeToggleKey = json["imeToggleKey"]?.asInt ?: FCLKeycodes.KEY_ENTER

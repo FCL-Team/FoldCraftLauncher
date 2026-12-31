@@ -692,6 +692,12 @@
     <string name="menu_settings_slide_acceleration">Slide Acceleration</string>
     <string name="menu_settings_distance_acceleration">Distance Acceleration</string>
     <string name="menu_settings_simultaneous_view_control">Simultaneous View Control</string>
+    <string name="menu_settings_touch_click_min_duration">Min Click Duration</string>
+    <string name="menu_settings_touch_click_max_duration">Max Click Duration</string>
+    <string name="menu_settings_touch_click_tolerance_x">Click Tolerance X</string>
+    <string name="menu_settings_touch_click_tolerance_y">Click Tolerance Y</string>
+    <string name="menu_settings_touch_click_reset">Click Detection</string>
+    <string name="menu_settings_touch_click_reset_button">Reset</string>
     <string name="menu_settings_capture_pointer_key">Capture Pointer Key</string>
     <string name="menu_settings_ime_toggle_key">IME Toggle Key</string>
     <string name="menu_settings_key_modifier">Modifier Key</string>
