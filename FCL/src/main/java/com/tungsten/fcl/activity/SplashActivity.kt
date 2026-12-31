@@ -181,6 +181,14 @@ class SplashActivity : FCLActivity() {
         if (Intent.ACTION_VIEW == action && data != null) {
             try {
                 val fileName = getFileName(this, data)
+                // ImportActivity 注册了 application/octet-stream，部分文件管理器打开
+                // mp3 等文件也会拉起 FCL。只认整合包扩展名，其余文件直接忽略（#657）
+                if (!isSupportedModpackFileName(fileName)) {
+                    Logging.LOG.log(
+                        Level.WARNING, "Ignore unsupported modpack file: $fileName"
+                    )
+                    return newIntent
+                }
                 val cacheFile = File(cacheDir, fileName)
                 contentResolver.openInputStream(data)?.use { input ->
                     cacheFile.outputStream().use { output ->
@@ -300,4 +308,10 @@ class SplashActivity : FCLActivity() {
             e.printStackTrace()
         }
     }
+}
+
+/** 外部打开文件时只认整合包扩展名，与 AndroidManifest 中 ImportActivity 的 pathPattern 一致 */
+internal fun isSupportedModpackFileName(fileName: String): Boolean {
+    val lower = fileName.lowercase(Locale.ROOT)
+    return lower.endsWith(".zip") || lower.endsWith(".mrpack") || lower.endsWith(".7z")
 }
