@@ -70,7 +70,7 @@ class CurseForgeModpackExportTask(
         analyzer.getVersion(FABRIC).ifPresent { modLoaders.add(CurseManifestModLoader("fabric-$it", true)) }
 
         val runDirectory = repository.getRunDirectory(version).toPath()
-        val matchedFiles = matchRemoteFiles(runDirectory, blackList)
+        val matchedFiles = matchRemoteFiles(runDirectory, blackList, gameVersion)
 
         Zipper(modpackFile.toPath()).use { zip ->
             zip.putDirectory(runDirectory, "overrides") { path ->
@@ -91,7 +91,7 @@ class CurseForgeModpackExportTask(
      * 对资源目录中白名单内的文件计算指纹并批量反查，返回 相对路径 → CurseForge 文件。
      * 反查失败或 API 不可用时降级为空映射（全部文件留在 overrides）。
      */
-    private fun matchRemoteFiles(runDirectory: Path, blackList: List<String>): Map<String, CurseAddon.LatestFile> {
+    private fun matchRemoteFiles(runDirectory: Path, blackList: List<String>, gameVersion: String): Map<String, CurseAddon.LatestFile> {
         if (!CurseForgeRemoteModRepository.isAvailable()) {
             LOG.warning("CurseForge API is unavailable, all files will be packed into overrides")
             return emptyMap()
@@ -135,13 +135,40 @@ class CurseForgeModpackExportTask(
 
         val result = LinkedHashMap<String, CurseAddon.LatestFile>()
         for (path in candidates.keys) {
-            fingerprintByPath[path]?.let { fingerprint -> matches[fingerprint]?.let { result[path] = it } }
+            val file = candidates[path] ?: continue
+            fingerprintByPath[path]?.let { fingerprint ->
+                matches[fingerprint]?.let { remote ->
+                    // 32 位指纹可能碰撞：再校验游戏版本与文件大小，
+                    // 不通过的留在 overrides，避免把别的 mod 写进 manifest（#2112）
+                    if (isFingerprintMatch(remote, gameVersion, Files.size(file))) {
+                        result[path] = remote
+                    } else {
+                        LOG.warning("Fingerprint match rejected for $path: remote file ${remote.fileName()} " +
+                                "gameVersions=${remote.gameVersions()} fileLength=${remote.fileLength()}, " +
+                                "local gameVersion=$gameVersion size=${Files.size(file)}")
+                    }
+                }
+            }
         }
         return result
     }
 
     companion object {
         private val RESOURCE_DIRS = arrayOf("mods", "resourcepacks", "shaderpacks")
+
+        /**
+         * 指纹反查命中后的二次校验：远程文件须适用于实例游戏版本，
+         * 且文件大小与本地文件一致。任一不通过都视为指纹碰撞。
+         * gameVersions 为空时不做版本拦截（只靠大小校验），
+         * fileLength 非正时不做大小拦截。
+         */
+        @JvmStatic
+        fun isFingerprintMatch(remote: CurseAddon.LatestFile, gameVersion: String, localSize: Long): Boolean {
+            val gameVersions = remote.gameVersions()
+            if (!gameVersions.isNullOrEmpty() && gameVersion !in gameVersions) return false
+            if (remote.fileLength() > 0 && remote.fileLength().toLong() != localSize) return false
+            return true
+        }
 
         @JvmField
         val OPTION = ModpackExportInfo.Options()
