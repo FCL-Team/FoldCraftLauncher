@@ -28,6 +28,7 @@ import com.tungsten.fclcore.mod.ModManager
 import com.tungsten.fclcore.mod.Modpack
 import com.tungsten.fclcore.mod.ModpackExportInfo
 import com.tungsten.fclcore.mod.curse.CurseAddon
+import com.tungsten.fclcore.mod.curse.CurseForgeModpackExportTask
 import com.tungsten.fclcore.mod.curse.CurseForgeRemoteModRepository
 import com.tungsten.fclcore.task.Task
 import com.tungsten.fclcore.util.DigestUtils
@@ -80,7 +81,7 @@ class ModrinthModpackExportTask(
         analyzer.getVersion(QUILT).ifPresent { dependencies["quilt-loader"] = it }
 
         val runDirectory = repository.getRunDirectory(version).toPath()
-        val matchedFiles = matchRemoteFiles(runDirectory, blackList)
+        val matchedFiles = matchRemoteFiles(runDirectory, blackList, gameVersion)
 
         Zipper(modpackFile.toPath()).use { zip ->
             zip.putDirectory(runDirectory, "client-overrides") { path ->
@@ -107,7 +108,7 @@ class ModrinthModpackExportTask(
      * 禁用态（.disabled）文件反查命中后以 client: optional 写入，索引内路径去掉后缀。
      * 反查失败时降级为空映射（全部文件留在 client-overrides）。
      */
-    private fun matchRemoteFiles(runDirectory: Path, blackList: List<String>): Map<String, ModrinthManifest.File> {
+    private fun matchRemoteFiles(runDirectory: Path, blackList: List<String>, gameVersion: String): Map<String, ModrinthManifest.File> {
         val candidates = sortedMapOf<String, Path>()
         for (dir in RESOURCE_DIRS) {
             val dirPath = runDirectory.resolve(dir)
@@ -168,7 +169,16 @@ class ModrinthModpackExportTask(
             val downloads = mutableListOf<URL>()
             matches[sha1ByPath[path]]?.let { downloads.add(URL(it.url)) }
             fingerprintByPath[path]?.let { fingerprint ->
-                curseForgeMatches[fingerprint]?.let { downloads.add(URL(it.downloadUrl())) }
+                curseForgeMatches[fingerprint]?.let { remote ->
+                    // 与 CurseForge 导出同样的指纹碰撞校验，避免并入错误文件的下载地址（#2112）
+                    if (CurseForgeModpackExportTask.isFingerprintMatch(remote, gameVersion, Files.size(file))) {
+                        downloads.add(URL(remote.downloadUrl()))
+                    } else {
+                        LOG.warning("Fingerprint match rejected for $path: remote file ${remote.fileName()} " +
+                                "gameVersions=${remote.gameVersions()} fileLength=${remote.fileLength()}, " +
+                                "local gameVersion=$gameVersion size=${Files.size(file)}")
+                    }
+                }
             }
             if (downloads.isEmpty()) continue
 
