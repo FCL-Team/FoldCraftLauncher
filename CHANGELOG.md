@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.3.5.6] - 2027-01-01
+
+### 中文
+
+#### ⚡ 优化
+
+1. **HTTP 缓存支持 Last-Modified 条件请求与有效期 (#2120)**：`CacheRepository` 此前只在响应带 `ETag` 时建立缓存。现在 `cacheData` 合并解析多值 `Cache-Control`（`no-store` 直接不缓存、`no-cache` 跳过有效期、`max-age` 计算过期时间）与 `Expires`；仅有 `Last-Modified` 或仅有 `max-age` 时也会缓存，`ETagItem` 新增 `expires` 字段持久化过期时间。`getCachedRemoteFile(URL, boolean checkExpires)` 在调用方要求时对过期条目抛出 `CacheExpiredException`；`injectConnection` 在无 ETag 时补 `If-Modified-Since` 头，继续优先 ETag。`FetchTask` 在发起请求前先尝试未过期缓存，命中直接返回；304 返回后缓存文件不可读时删除索引条目、关闭 ETag 条件并重连重下。`removeRemoteEntry` 改为写锁并在删除后立即持久化索引；`saveETagIndex` 通过索引文件修改时间判断磁盘上是否有其他实例写入的新条目，先合并再写回；更新条目时仅在哈希变化时删除旧缓存文件。
+
+2. **减少模组信息请求流量 (#2119)**：`HttpRequest` 文本响应新增 `createTextConnection()`，未显式指定 `Accept-Encoding` 时默认请求 gzip；`NetworkUtils.isGzipEncoded` 兼容大小写与 `x-gzip`。Modrinth 仓库 `getRemoteVersionsById(id, gameVersion)` 在请求中带 `game_versions` 与 `include_changelog=false`，并按「项目 id + 游戏版本」缓存；CurseForge 仓库新增按游戏版本与加载器过滤的 `getRemoteVersionsById(id, gameVersion, loader)` 及 `FileListQuery`，分类请求补充 `classId`。`ModCheckUpdatesTask` 改为每个模组一个任务，先用 `getRemoteVersionsByLocalFiles` 按 50 个一批批量匹配 CurseForge 指纹（命中结果与确定未命中永久缓存），再复用同一 `FileListQuery` 的版本列表；`pickLatest` 从 CurseForge 与 Modrinth 结果中取发布日期较新者。`RemoteModCache` 新增 `getCached` / `putCached`，供只读缓存与负缓存使用。
+
+#### 🐛 修复
+
+1. **一键下载前置按目标实例加载器选择文件 (#2129 #2132)**：`ModDependenciesResolver.resolve` 新增 `targetLoaders` 参数，`DownloadPage.targetLoaders` 通过 `LibraryAnalyzer.analyze(...).getModLoaders()` 取得目标实例实际安装的加载器（版本未知或解析失败返回空集合，退回所选模组版本自身标注）。通用包为其他加载器声明的前置会被静默跳过而不记为失败；`findLatestCompatible` 在游戏版本匹配但无加载器交集时仅接受无加载器标注的文件作为备选，项目完全没有目标加载器文件时视为无关加载器而跳过。Quilt 实例兼容 Fabric 模组、Cleanroom 实例兼容 Forge 模组。
+
+2. **非中文界面不显示模组中文翻译前缀**：`ModListPage.ModInfoObject` 在构造时用 `LocaleUtils.isChinese(context)` 记录界面语言，`getDisplayName()` 仅在中文界面且 `projectInfo.mainName()` 含中文时拼接 `[中文名]远端标题` 前缀。
+
+#### 🔧 其他
+
+1. **印尼语翻译更新**：`values-in/strings.xml` 同步 Weblate 更新，补充崩溃原因相关条目（`game_crash_reason_*`、`game_crash_title` 等）并调整 `action_refresh` 等术语。
+
+### English
+
+#### ⚡ Improvements
+
+1. **HTTP cache support for Last-Modified conditional requests and expiration (#2120)**: `CacheRepository` previously created cache entries only when the response carried an `ETag`. `cacheData` now merges and parses multi-value `Cache-Control` (`no-store` skips caching entirely, `no-cache` skips expiration, `max-age` computes the expiration time) and `Expires`; entries are also cached when only `Last-Modified` or only `max-age` is present, and `ETagItem` gains an `expires` field that persists the expiration time. `getCachedRemoteFile(URL, boolean checkExpires)` throws `CacheExpiredException` for expired entries when the caller asks for it; `injectConnection` sends `If-Modified-Since` when there is no ETag, still preferring ETag. `FetchTask` first tries the unexpired cache before sending a request and returns immediately on a hit; if a cached file is unreadable after a 304, it removes the index entry, disables the ETag condition and reconnects to redownload. `removeRemoteEntry` now uses the write lock and saves the index immediately after removal; `saveETagIndex` checks the index file's modification time to detect new entries written by other instances and merges them before writing back; when updating an entry, the old cache file is deleted only if the hash changed.
+
+2. **Less network traffic for mod information requests (#2119)**: `HttpRequest` text responses now use the new `createTextConnection()`, requesting gzip by default unless `Accept-Encoding` is explicitly set; `NetworkUtils.isGzipEncoded` accepts case differences and `x-gzip`. Modrinth's `getRemoteVersionsById(id, gameVersion)` adds `game_versions` and `include_changelog=false` to the request and caches by project id plus game version; the CurseForge repository adds `getRemoteVersionsById(id, gameVersion, loader)` filtered by game version and loader plus `FileListQuery`, and category requests now include `classId`. `ModCheckUpdatesTask` now creates one task per mod, first batch-matches CurseForge fingerprints 50 at a time via `getRemoteVersionsByLocalFiles` (hits and definite misses are cached permanently), then reuses the version list of the same `FileListQuery`; `pickLatest` takes the newer release date from the CurseForge and Modrinth results. `RemoteModCache` gains `getCached` / `putCached` for read-only cache lookups and negative caching.
+
+#### 🐛 Bug Fixes
+
+1. **One-click dependency downloads select files by the target instance's loaders (#2129 #2132)**: `ModDependenciesResolver.resolve` gains a `targetLoaders` parameter, and `DownloadPage.targetLoaders` obtains the loaders actually installed in the target instance via `LibraryAnalyzer.analyze(...).getModLoaders()` (an empty set when the version is unknown or analysis fails, falling back to the selected mod version's own metadata). Dependencies declared by a universal package only for other loaders are skipped silently instead of being reported as failures; `findLatestCompatible` accepts unannotated files as a fallback when game versions match but loaders do not intersect, and treats a project with no files for the target loader at all as unrelated to the instance and skips it. Quilt instances can use Fabric mods and Cleanroom instances can use Forge mods.
+
+2. **No Chinese translation prefix for mods in non-Chinese interfaces**: `ModListPage.ModInfoObject` records the interface language with `LocaleUtils.isChinese(context)` at construction, and `getDisplayName()` only prepends the `[Chinese name]remote title` prefix in Chinese interfaces when `projectInfo.mainName()` contains Chinese.
+
+#### 🔧 Other
+
+1. **Indonesian translation update**: `values-in/strings.xml` synced from Weblate, adding crash-reason strings (`game_crash_reason_*`, `game_crash_title`, etc.) and adjusting terminology such as `action_refresh`.
+
 ## [1.3.5.5] - 2026-12-27
 
 ### 中文
