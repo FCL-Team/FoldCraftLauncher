@@ -221,7 +221,7 @@ public class JVMActivity extends FCLActivity implements TextureView.SurfaceTextu
         double factor = fclBridge.getScaleFactor();
         int width = (int) ((viewWidth + ((GameMenu) menu).getMenuSetting().getCursorOffset()) * factor);
         int height = (int) (viewHeight * factor);
-        return new int[]{width, height};
+        return new int[]{FCLBridge.alignRenderDimension(width), FCLBridge.alignRenderDimension(height)};
     }
 
     /**

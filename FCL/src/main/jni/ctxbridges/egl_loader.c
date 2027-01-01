@@ -6,6 +6,8 @@
 #include <string.h>
 #include "egl_loader.h"
 #include "loader_dlopen.h"
+#include "environ/environ.h"
+#include "renderer_config.h"
 
 // 逃逸命名空间：定义于此、经 global_state.h 声明，由 loader_dlopen 兜底 dlopen 失败
 struct android_namespace_t* app_escapeNs;
@@ -41,10 +43,11 @@ EGLContext (*sfpew_eglCreateContext_p) (EGLDisplay dpy, EGLConfig config, EGLCon
 EGLBoolean (*sfpew_eglDestroyContext_p) (EGLDisplay dpy, EGLContext ctx);
 
 bool dlsym_EGL() {
+    if (!pojav_environ->renderer_configured && pojavConfigureRenderer() != 0) return false;
     char* gles = getenv("LIBGL_GLES");
     char* eglName = (strncmp(gles ? gles : "", "libGLESv2_angle.so", 18) == 0) ? "libEGL_angle.so" : getenv("POJAVEXEC_EGL");
     // 普通 dlopen 失败时 loader_dlopen 内部会改用逃逸命名空间重试（mesa 等随驱动一起打包的库）
-    void* dl_handle = loader_dlopen(eglName,"libEGL.so", RTLD_LOCAL|RTLD_LAZY);
+    void* dl_handle = loader_dlopen(eglName, pojav_environ->mesa ? NULL : "libEGL.so", RTLD_LOCAL|RTLD_LAZY);
     if(dl_handle == NULL) return false;
     eglGetProcAddress_p = dlsym(dl_handle, "eglGetProcAddress");
     if(eglGetProcAddress_p == NULL) {

@@ -223,8 +223,13 @@ public class FCLBridge {
      */
     public static void initForceResolution(@Nullable MenuSetting menuSetting) {
         FORCE_RESOLUTION = menuSetting != null && menuSetting.isForceResolution();
-        FORCE_RESOLUTION_WIDTH = menuSetting != null ? menuSetting.getForceResolutionWidth() : 1920;
-        FORCE_RESOLUTION_HEIGHT = menuSetting != null ? menuSetting.getForceResolutionHeight() : 1080;
+        FORCE_RESOLUTION_WIDTH = alignRenderDimension(menuSetting != null ? menuSetting.getForceResolutionWidth() : 1920);
+        FORCE_RESOLUTION_HEIGHT = alignRenderDimension(menuSetting != null ? menuSetting.getForceResolutionHeight() : 1080);
+    }
+
+    public static int alignRenderDimension(int size) {
+        // Freedreno's GMEM transfers require padding to four rows in imported framebuffers.
+        return Math.max(4, size - size % 4);
     }
 
     public void pushEventKey(int keyCode, int keyChar, boolean press) {

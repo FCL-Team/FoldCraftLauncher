@@ -39,6 +39,12 @@ struct pojav_environ_s {
     struct ANativeWindow* pojavWindow;
     basic_render_window_t* mainWindowBundle;
     int config_renderer;
+    bool renderer_configured;
+    bool mesa;
+    bool osmesa;
+    bool desktop_gl;
+    bool gles;
+    bool zink;
     bool force_vsync;
     atomic_size_t eventCounter; // Count the number of events to be pumped out
     GLFWInputEvent events[EVENT_WINDOW_SIZE];

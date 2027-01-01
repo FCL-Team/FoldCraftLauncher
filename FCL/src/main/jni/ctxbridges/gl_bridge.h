@@ -6,7 +6,7 @@
 #ifndef POJAVLAUNCHER_GL_BRIDGE_H
 #define POJAVLAUNCHER_GL_BRIDGE_H
 
-typedef struct {
+typedef struct gl_render_window {
     char       state;
     struct ANativeWindow *nativeSurface;
     struct ANativeWindow *newNativeSurface;
@@ -14,6 +14,7 @@ typedef struct {
     EGLint     format;
     EGLContext context;
     EGLSurface surface;
+    struct gl_render_window *next;
 } gl_render_window_t;
 
 bool gl_init();
@@ -23,6 +24,7 @@ void gl_make_current(gl_render_window_t* bundle);
 void gl_swap_buffers();
 void gl_setup_window();
 void gl_swap_interval(int swapInterval);
+void gl_terminate(void);
 
 
 #endif //POJAVLAUNCHER_GL_BRIDGE_H

@@ -311,7 +311,8 @@ object RendererPlugin : AbstractPlugin<Renderer>() {
 
     /** 自带 FPE/完整 GL 的内置渲染器：叠加层对其硬编码关闭（上游 AAMC 同款规则） */
     private val FPE_CAPABLE_BUILTIN_IDS = setOf(
-        Renderer.ID_NGGL4ES, Renderer.ID_GL4ES, Renderer.ID_VGPU, Renderer.ID_ZINK
+        Renderer.ID_NGGL4ES, Renderer.ID_GL4ES, Renderer.ID_VGPU, Renderer.ID_ZINK,
+        Renderer.ID_VIRGL, Renderer.ID_FREEDRENO
     )
 
     /** 自实现 FPE 模拟的模组 id（上游 AAMC 同款检测）：这类模组接管旧版渲染链，层只剩透传开销 */

@@ -5,7 +5,7 @@
 #ifndef FOLD_CRAFT_LAUNCHER_VIRGL_H
 #define FOLD_CRAFT_LAUNCHER_VIRGL_H
 
-#define RENDERER_VIRGL 3
+#include "ctxbridges/renderer_config.h"
 
 void* virglGetCurrentContext();
 void loadSymbolsVirGL();
