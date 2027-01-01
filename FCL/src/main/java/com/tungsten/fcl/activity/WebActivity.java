@@ -2,6 +2,7 @@ package com.tungsten.fcl.activity;
 
 import android.annotation.SuppressLint;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
@@ -32,6 +33,10 @@ public class WebActivity extends FCLActivity {
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 手机强制竖屏以适配微软登录页；平板等大屏遵循系统自动旋转
+        if (!isLargeScreen()) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+        }
         setContentView(R.layout.activity_web);
         progressBar = findViewById(R.id.progress);
         webView = findViewById(R.id.web_view);
@@ -82,6 +87,10 @@ public class WebActivity extends FCLActivity {
         public void onPageFinished(WebView view, String url) {
             progressBar.setVisibility(View.GONE);
         }
+    }
+
+    private boolean isLargeScreen() {
+        return getResources().getConfiguration().smallestScreenWidthDp >= 600;
     }
 
     private static boolean isOAuthCallback(String url) {
