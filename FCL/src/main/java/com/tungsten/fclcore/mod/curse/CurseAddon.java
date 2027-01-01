@@ -132,7 +132,7 @@ public record CurseAddon(int id, int gameId, String name, String slug, Links lin
         public String downloadUrl() {
             // This addon is not allowed for distribution, and downloadUrl will be null.
             // We try to find its download url.
-            return Objects.requireNonNullElseGet(downloadUrl, () -> String.format(Locale.getDefault(), "https://edge.forgecdn.net/files/%d/%d/%s", id / 1000, id % 1000, fileName));
+            return Objects.requireNonNullElseGet(downloadUrl, () -> String.format(Locale.ROOT, "https://edge.forgecdn.net/files/%d/%d/%s", id / 1000, id % 1000, fileName));
         }
 
         @Override
