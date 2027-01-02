@@ -25,6 +25,7 @@ import com.tungsten.fclcore.util.io.NetworkUtils;
 import org.jetbrains.annotations.Nullable;
 
 import java.net.URL;
+import java.util.Locale;
 import java.util.Objects;
 
 public final class CurseManifestFile implements Validation {
@@ -82,7 +83,7 @@ public final class CurseManifestFile implements Validation {
     public URL getUrl() {
         if (url == null) {
             if (fileName != null) {
-                return NetworkUtils.toURL(NetworkUtils.encodeLocation(String.format("https://edge.forgecdn.net/files/%d/%d/%s", fileID / 1000, fileID % 1000, fileName)));
+                return NetworkUtils.toURL(NetworkUtils.encodeLocation(String.format(Locale.ROOT, "https://edge.forgecdn.net/files/%d/%d/%s", fileID / 1000, fileID % 1000, fileName)));
             } else {
                 return null;
             }
